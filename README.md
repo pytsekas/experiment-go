@@ -161,13 +161,20 @@ deploy never reports itself as healthy.
 
 ## Docker
 
-`Dockerfile` is a two-stage build: `golang:1.25-alpine` compiles a static,
-`-trimpath`ed binary with the version stamped in via `-ldflags`, and the runtime stage
-is Alpine with a non-root user (uid 10001), a `HEALTHCHECK` on `/healthz`, and nothing
-else. Build it directly with:
+`Dockerfile` has a Go builder stage and two final targets, both running as uid 10001:
+
+| Target | Base | Binary | Size (layers) |
+| --- | --- | --- | --- |
+| `api` (last stage, so a plain `docker build` gives this) | `scratch` + CA certificates | `/api` | about 18 MB |
+| `ingest` | `gcr.io/distroless/static-debian12:nonroot` | `/ingest` | about 61 MB on disk, 13.7 MB compressed |
+
+The binaries are built with `-tags nomsgpack` (build arg `GO_TAGS`, same default as the
+Makefile), `-trimpath` and the version stamped in via `-ldflags`. The `api` image has **no
+shell and no `HEALTHCHECK`** (probe `/healthz` from the orchestrator); use `make logs` or
+`make psql` instead of `make sh`. Build with:
 
 ```bash
-make docker-build              # experiment-go:<git describe> + :latest
+make docker-build              # experiment-go:<git describe> + :latest, and experiment-go-ingest:...
 make docker-images             # see what got tagged
 DOCKER_IMAGE=ghcr.io/pytsekas/experiment-go make docker-build docker-push
 ```

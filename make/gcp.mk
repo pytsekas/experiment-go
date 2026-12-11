@@ -63,7 +63,7 @@ tf-plan: ## Show what Terraform would change, with the Makefile's variables
 
 .PHONY: image-push
 image-push: ## Build for linux/amd64 and push to Artifact Registry
-	docker buildx build --platform linux/amd64 \
+	docker buildx build --platform linux/amd64 --target api \
 		--build-arg VERSION=$(VERSION) \
 		-t $(IMAGE) -t $(IMAGE_BASE):latest --push .
 	@echo "pushed $(IMAGE)"
