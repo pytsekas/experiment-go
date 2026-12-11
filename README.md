@@ -306,7 +306,8 @@ unspecified. In the observed samples the restated values are identical, so the c
 invisible; if a source ever restates with *different* values, picking a winner needs a
 deterministic tie-break (a document-order column) that does not exist yet.
 
-The API and ingest are separate binaries. The API links no Google Cloud or gRPC
+The API and ingest are separate binaries, both built with `-tags nomsgpack` (gin's MessagePack
+binding is unused; dropping it saves ~6 MB). The API links no Google Cloud or gRPC
 libraries; `make check-api-deps` (part of `make check` and CI) fails if `cmd/api` ever
 does. The ingest binary needs no database.
 

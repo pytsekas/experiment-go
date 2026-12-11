@@ -7,6 +7,8 @@ BIN_DIR     := bin
 BIN         := $(BIN_DIR)/api
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS     := -s -w -X main.version=$(VERSION)
+# gin's MessagePack binding is unused; dropping it saves about 6 MB.
+GO_TAGS     ?= nomsgpack
 COVER_FILE  := coverage.out
 
 DOCKER_IMAGE ?= $(APP_NAME)
@@ -33,7 +35,7 @@ LOCAL_DB_URL    := postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@localhost:$(
 DOCKER_DB_URL   := postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@host.docker.internal:$(POSTGRES_PORT)/$(POSTGRES_DB)?sslmode=disable
 COMPOSE_NETWORK ?= $(APP_NAME)_default
 # Migrations are embedded in the binary: `api migrate ...` is the whole tool.
-MIGRATE      := DATABASE_URL="$(LOCAL_DB_URL)" go run $(MAIN_PKG) migrate
+MIGRATE      := DATABASE_URL="$(LOCAL_DB_URL)" go run -tags "$(GO_TAGS)" $(MAIN_PKG) migrate
 # Same commands through the built image instead of the host toolchain:
 MIGRATE_DOCKER := $(COMPOSE) run --rm api migrate
 
@@ -131,13 +133,13 @@ check: fmt-check vet lint check-api-deps test ## Everything CI runs
 .PHONY: build
 build: ## Build bin/api and bin/ingest
 	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) $(MAIN_PKG)
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/ingest ./cmd/ingest
+	CGO_ENABLED=0 go build -tags "$(GO_TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) $(MAIN_PKG)
+	CGO_ENABLED=0 go build -tags "$(GO_TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/ingest ./cmd/ingest
 	@echo "built $(BIN) and $(BIN_DIR)/ingest ($(VERSION))"
 
 .PHONY: run
 run: ## Run the API on the host against the compose database
-	DATABASE_URL="$(LOCAL_DB_URL)" MIGRATE_ON_START=true LOG_FORMAT=text LOG_LEVEL=debug go run $(MAIN_PKG)
+	DATABASE_URL="$(LOCAL_DB_URL)" MIGRATE_ON_START=true LOG_FORMAT=text LOG_LEVEL=debug go run -tags "$(GO_TAGS)" $(MAIN_PKG)
 
 .PHONY: clean
 clean: ## Remove build and coverage artifacts
