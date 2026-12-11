@@ -1,19 +1,19 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_call:
 
+# There is no standalone push trigger: on main, publish.yml calls this workflow,
+# so a push to main would otherwise start two CI runs in the same group.
 # Inside a called workflow github.workflow is the CALLER's name, so the old
 # ${{ github.workflow }}-${{ github.ref }} group would equal the caller's own
-# group and could cancel it. The "ci-" prefix keeps this group distinct from
-# publish-<ref>, and event_name keeps a called run (push, inherited from the
-# caller) apart from PR runs. Superseded PR runs are still cancelled.
+# group; the "ci-" prefix keeps it distinct from publish-<ref>.
+# Only superseded pull_request runs are cancelled; a called run (event push)
+# never is, so successive publish runs on main cannot cancel each other's tests.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GO_VERSION: "1.25"
