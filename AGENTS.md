@@ -34,7 +34,7 @@ do not apply here.
 | Database | Postgres 17, driver `jackc/pgx/v5`, pool via `pgxpool` |
 | Migrations | `migrations/*.sql`, embedded with `//go:embed`, run by `internal/migrator` |
 | Lint | `golangci-lint` v2 config in `.golangci.yml`, binary installed into `bin/` |
-| Workflows | `.github/workflows/ci.yml` (tidy check, gofmt, vet, lint, race tests, Docker build) and `release.yml` (`v*` tags: cross-compiled binaries + multi-arch image + GitHub Release) |
+| Workflows | `.github/workflows/ci.yml` (tidy check, gofmt, vet, `check-api-deps`, lint, race tests, Docker build) and `release.yml` (`v*` tags: cross-compiled binaries + multi-arch image + GitHub Release) |
 | Version control | **No `.git` directory as of 2026-09-13.** `VERSION` falls back to `dev`. |
 | Cloud project | GCP: `mikroteenus` (gcloud config, `deploy/terraform/gcp/terraform.tfvars`). AWS: no credentials on this machine |
 | Region / zone | `europe-north1` / `europe-north1-b` |
@@ -45,7 +45,7 @@ do not apply here.
 | --- | --- |
 | `Makefile` | Single source of truth for every command: build, test, lint, compose, migrations, GCP, k8s, k6. `make` alone prints help. |
 | `README.md` | Human-facing overview: endpoints, config table, Docker and migration usage. Keep in sync when behaviour changes. |
-| `go.mod` / `go.sum` | Nine direct deps: gin, golang-migrate, google/uuid, pgx, plus the ingest role's cloud.google.com/go/bigquery, cloud.google.com/go/storage, google.golang.org/api, google.golang.org/grpc, google.golang.org/protobuf. |
+| `go.mod` / `go.sum` | Ten direct deps: gin, golang-migrate, google/uuid, pgx, plus the ingest binary's cloud.google.com/go/bigquery, cloud.google.com/go/pubsub/v2 (v2.8+ needs Go 1.26, so stay on v2.7), cloud.google.com/go/storage, google.golang.org/api, google.golang.org/grpc, google.golang.org/protobuf. |
 | `Dockerfile` | Two-stage build. `golang:1.25-alpine` builder, `alpine:3.22` runtime, non-root uid 10001, `HEALTHCHECK` on `/healthz`, `MIGRATE_ON_START=false` by default. |
 | `docker-compose.yml` | `db` (postgres:17-alpine, healthcheck, `pgdata` volume) and `api` (waits for db, migrates on boot). |
 | `.golangci.yml` | Standard linters plus bodyclose, errorlint, gocritic, gosec, misspell, nilerr, noctx, revive, unconvert, unparam. goimports local prefix is the module path. |
@@ -57,6 +57,7 @@ do not apply here.
 
 | Directory | Purpose |
 | --- | --- |
+| `cmd/ingest/` | `main.go` wires config, logger, BigQuery sink, GCS quarantine, parsers and the Pub/Sub pull subscriber; serves `/healthz` and `/readyz` (ready once receiving). Exits non-zero with `fatal: ...` on bad config. |
 | `cmd/api/` | `main.go` wires config, logger, pool, service and router; `migrate.go` implements `api migrate up|down|version|force`. |
 | `internal/config/` | 12-factor env loading with defaults and validation. Fails fast when no DSN, bad port, bad log format, or `DB_MIN_CONNS > DB_MAX_CONNS`. |
 | `internal/logger/` | `slog` handler factory: `json` or `text`, level from env. |
@@ -145,7 +146,7 @@ make lint-fix                   # golangci-lint --fix
 Build and image:
 
 ```bash
-make build                      # static binary to bin/api, version via -ldflags
+make build                      # static bin/api and bin/ingest (-tags nomsgpack), version via -ldflags
 make docker-build               # experiment-go:<VERSION> and :latest
 make docker-run | docker-run-net
 ```
@@ -229,9 +230,10 @@ make aws-teardown-all
 
 ### Testing requirements
 
-- `go test ./...` and `make check` must pass. As of 2026-09-13 all four test packages pass
-  (`config`, `httpapi`, `migrator`, `task`, plus `consumption/pull` and the other `consumption` packages). `cmd/api`, `database`, `logger` and
-  `migrations` have no tests.
+- `go test ./...` and `make check` must pass. As of 2026-09-13 all nine test packages pass
+  (`config`, `httpapi`, `migrator`, `task`, `consumption`, `consumption/bqsink`,
+  `consumption/pull`, `consumption/quarantine`, `consumption/xmlfmt`). `cmd/api`, `cmd/ingest`,
+  `database`, `logger` and `migrations` have no tests.
 - Tests need no database. Handlers are tested against a `stubService`, the service
   against a `stubRepo`. Both stubs fail the test on any method the test did not configure,
   so a request that should be rejected early cannot pass by accident. Keep that property.
@@ -276,7 +278,8 @@ make aws-teardown-all
 
 `cmd/api` → `internal/config`, `internal/logger`, `internal/database`, `internal/migrator`,
 `internal/task`, `internal/httpapi`. `internal/httpapi` depends on `internal/task` and
-`internal/config`. `internal/migrator` depends on `migrations`. Nothing imports `cmd/api`.
+`internal/config`. `internal/migrator` depends on `migrations`. `cmd/ingest` → `internal/config`, `internal/logger`, `internal/consumption` (+ `bqsink`, `pull`,
+`quarantine`, `xmlfmt`), `internal/httpapi`. Nothing imports `cmd/api` or `cmd/ingest`.
 
 ### External
 

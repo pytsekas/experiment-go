@@ -122,7 +122,8 @@ cover: ## Run tests and write an HTML coverage report
 # The API binary must stay small: it may not link Google Cloud or gRPC libraries.
 .PHONY: check-api-deps
 check-api-deps: ## Fail if cmd/api links cloud or gRPC packages
-	@bad=$$(go list -deps ./cmd/api | grep -E '^(cloud\.google\.com|google\.golang\.org/(grpc|api))' || true); \
+	@out=$$(go list -deps ./cmd/api) || { echo "go list failed"; exit 1; }; \
+	bad=$$(echo "$$out" | grep -E '^(cloud\.google\.com|google\.golang\.org/(grpc|api))' || true); \
 	if [ -n "$$bad" ]; then echo "cmd/api links cloud libraries:"; echo "$$bad" | head -10; exit 1; fi
 
 .PHONY: check
