@@ -1,4 +1,6 @@
 # k3s bundles Traefik, which serves the `traefik` IngressClass on the VM's public IP.
+# Only the probes and the tasks API are exposed. /api/v1/burn (a CPU sink) stays
+# enabled but is reachable in-cluster or via kubectl port-forward only.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -9,7 +11,21 @@ spec:
   rules:
     - http:
         paths:
-          - path: /
+          - path: /healthz
+            pathType: Exact
+            backend:
+              service:
+                name: experiment-go
+                port:
+                  number: 80
+          - path: /readyz
+            pathType: Exact
+            backend:
+              service:
+                name: experiment-go
+                port:
+                  number: 80
+          - path: /api/v1/tasks
             pathType: Prefix
             backend:
               service:

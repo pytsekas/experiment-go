@@ -1,12 +1,29 @@
-# Runs `api migrate up` once per image change. The Job needs the namespace,
-# service account and ConfigMap, which the apps Kustomization only applies later,
-# so they are rendered here too (identical content; apply is idempotent).
+# Runs `api migrate up` once per image change. Owns the ServiceAccount and the
+# ConfigMap (the Job needs them before apps runs); the namespace comes from infra.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../base
+  - networkpolicy.yaml
 patches:
   - path: configmap-patch.yaml
+  - target:
+      kind: Namespace
+      name: experiment-go
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: experiment-go
+  # Keep the finished Job: with the base TTL, the Job is garbage-collected and Flux
+  # would recreate it (re-running migrate) on every later reconcile.
+  - target:
+      kind: Job
+      name: experiment-go-migrate
+    patch: |-
+      - op: remove
+        path: /spec/ttlSecondsAfterFinished
   - target:
       kind: Deployment
     patch: |-

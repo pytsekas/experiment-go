@@ -4,8 +4,37 @@ resources:
   - ../../base
   - ingress.yaml
   - ingest.yaml
+  - networkpolicy.yaml
 patches:
-  - path: configmap-patch.yaml
+  # One owner per object: infra owns the namespace; migrate owns the ServiceAccount
+  # and the (k3s-patched) ConfigMap. Apps only consumes them.
+  - target:
+      kind: Namespace
+      name: experiment-go
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: experiment-go
+  - target:
+      kind: ServiceAccount
+      name: experiment-go
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: experiment-go
+  - target:
+      kind: ConfigMap
+      name: experiment-go-config
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: experiment-go-config
   # The migration Job is its own Flux Kustomization (./migrate) so it runs, and
   # must succeed, before this one is applied.
   - target:
