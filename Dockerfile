@@ -12,23 +12,43 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 
 ARG VERSION=dev
-# Static binary so it can run in a minimal image.
+# nomsgpack drops gin's unused MessagePack binding (about 6 MB); keep in step with the Makefile.
+ARG GO_TAGS=nomsgpack
+# Static binaries so they can run in minimal images.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build \
+    -tags "${GO_TAGS}" \
     -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
-    -o /out/api ./cmd/api
+    -o /out/api ./cmd/api \
+    && CGO_ENABLED=0 GOOS=linux go build \
+    -tags "${GO_TAGS}" \
+    -trimpath \
+    -ldflags="-s -w -X main.version=${VERSION}" \
+    -o /out/ingest ./cmd/ingest \
+    && echo 'app:x:10001:10001::/:/sbin/nologin' > /out/passwd
 
-# ---------- runtime stage ----------
-FROM alpine:3.22 AS runtime
+# ---------- ingest image (Pub/Sub pull worker) ----------
+FROM gcr.io/distroless/static-debian12:nonroot AS ingest
 
-RUN apk add --no-cache ca-certificates curl tzdata \
-    && adduser -D -H -u 10001 app
+COPY --from=builder /out/ingest /ingest
 
-COPY --from=builder /out/api /usr/local/bin/api
+USER 10001:10001
+ENV APP_ENV=production \
+    LOG_FORMAT=json \
+    HTTP_PORT=8080
 
-USER app
+ENTRYPOINT ["/ingest"]
+
+# ---------- api image (last stage: a plain `docker build` produces it) ----------
+FROM scratch AS api
+
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=builder /out/passwd /etc/passwd
+COPY --from=builder /out/api /api
+
+USER 10001:10001
 EXPOSE 8080
 
 # Production-safe defaults: migrations are embedded in the binary but are not
@@ -40,7 +60,4 @@ ENV APP_ENV=production \
     LOG_FORMAT=json \
     MIGRATE_ON_START=false
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" || exit 1
-
-ENTRYPOINT ["/usr/local/bin/api"]
+ENTRYPOINT ["/api"]

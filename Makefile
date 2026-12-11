@@ -149,8 +149,11 @@ clean: ## Remove build and coverage artifacts
 ## ---------------------------------------------------------------- docker
 
 .PHONY: docker-build
-docker-build: ## Build the production image
-	docker build --build-arg VERSION=$(VERSION) -t $(DOCKER_IMAGE):$(DOCKER_TAG) -t $(DOCKER_IMAGE):latest .
+docker-build: ## Build the api and ingest images
+	docker build --target api --build-arg VERSION=$(VERSION) --build-arg GO_TAGS=$(GO_TAGS) \
+		-t $(DOCKER_IMAGE):$(DOCKER_TAG) -t $(DOCKER_IMAGE):latest .
+	docker build --target ingest --build-arg VERSION=$(VERSION) --build-arg GO_TAGS=$(GO_TAGS) \
+		-t $(DOCKER_IMAGE)-ingest:$(DOCKER_TAG) -t $(DOCKER_IMAGE)-ingest:latest .
 
 .PHONY: docker-run
 docker-run: ## Run the image against a Postgres on the host (make up db first)
@@ -173,8 +176,8 @@ docker-run-net: ## Run the image inside the compose network (db reachable as "db
 		$(DOCKER_IMAGE):$(DOCKER_TAG)
 
 .PHONY: docker-shell
-docker-shell: ## Open a shell in the image without starting the server
-	docker run --rm -it --entrypoint sh $(DOCKER_IMAGE):$(DOCKER_TAG)
+docker-shell: ## Explain why there is no shell in the api image
+	@echo "the api image is scratch-based and has no shell; use 'make logs' or 'make psql'"
 
 .PHONY: docker-images
 docker-images: ## List the tags built from this project
@@ -220,8 +223,8 @@ ps: ## Show stack status
 	$(COMPOSE) ps
 
 .PHONY: sh
-sh: ## Shell into the running api container
-	$(COMPOSE) exec api sh
+sh: ## Explain why there is no shell in the api image
+	@echo "the api image is scratch-based and has no shell; use 'make logs' or 'make psql'"
 
 .PHONY: psql
 psql: ## Open a psql session on the compose database
