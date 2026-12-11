@@ -148,3 +148,50 @@ resource "google_pubsub_subscription_iam_member" "ingest_subscriber" {
   role         = "roles/pubsub.subscriber"
   member       = "serviceAccount:${google_service_account.ingest[0].email}"
 }
+
+# ---------------------------------------------------------------- k3s host
+# Two toggles: create_k3s_data keeps the data disk, the password and the VM's
+# service account; create_k3s adds the VM on top. Turning only create_k3s off
+# (or replacing the VM) leaves the data in place.
+
+module "k3s" {
+  count  = var.create_k3s_data ? 1 : 0
+  source = "./modules/k3s"
+
+  project_id   = var.project_id
+  region       = var.region
+  zone         = var.zone
+  name         = var.name
+  namespace    = var.k8s_namespace
+  create_vm    = var.create_k3s
+  machine_type = var.k3s_machine_type
+  spot         = var.k3s_spot
+  k3s_version  = var.k3s_version
+  data_disk_gb = var.k3s_data_disk_gb
+
+  depends_on = [module.registry]
+}
+
+# Ingest runs on the k3s host as the VM's own service account, so that account
+# gets the same grants as google_service_account.ingest. Only when both exist.
+
+resource "google_bigquery_dataset_iam_member" "k3s_warehouse_writer" {
+  count      = var.create_k3s_data && var.create_ingest ? 1 : 0
+  dataset_id = module.warehouse[0].dataset_id
+  role       = "roles/bigquery.dataEditor" # the role modules/warehouse grants its writer
+  member     = "serviceAccount:${module.k3s[0].vm_service_account}"
+}
+
+resource "google_storage_bucket_iam_member" "k3s_quarantine_writer" {
+  count  = var.create_k3s_data && var.create_ingest ? 1 : 0
+  bucket = google_storage_bucket.quarantine[0].name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${module.k3s[0].vm_service_account}"
+}
+
+resource "google_pubsub_subscription_iam_member" "k3s_ingest_subscriber" {
+  count        = var.create_k3s_data && var.create_ingest ? 1 : 0
+  subscription = module.messaging[0].subscription
+  role         = "roles/pubsub.subscriber"
+  member       = "serviceAccount:${module.k3s[0].vm_service_account}"
+}

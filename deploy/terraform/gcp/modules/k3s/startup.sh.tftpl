@@ -1,0 +1,118 @@
+#!/bin/bash
+# k3s host bootstrap. Rendered by Terraform (modules/k3s/startup.sh.tftpl) and
+# run as root by the guest agent on every boot, so every step is idempotent:
+# the data disk is formatted only when blank, k3s is installed only when
+# absent, and the database Secret is applied, not created.
+#
+# Never add `set -x`: the guest agent copies this script's output to the
+# serial console and Cloud Logging.
+set -euo pipefail
+
+DEVICE=/dev/disk/by-id/google-${device_name}
+MOUNT_POINT=/mnt/data
+KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+export KUBECONFIG
+
+log() { echo "k3s-startup: $*"; }
+fail() { log "$*"; exit 1; }
+
+# ---------------------------------------------------------------- data disk
+
+attempt=0
+until [ -e "$DEVICE" ]; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -le 30 ] || fail "data disk $DEVICE not attached"
+  sleep 2
+done
+
+# blkid -p exits 0 when it finds a filesystem (or partition table) and 2 when
+# the device is blank. Anything else is an error: refuse to format then.
+probe=0
+blkid -p "$DEVICE" >/dev/null 2>&1 || probe=$?
+case "$probe" in
+  0) log "data disk already has a filesystem; not formatting" ;;
+  2)
+    log "data disk is blank; formatting ext4"
+    mkfs.ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$DEVICE"
+    ;;
+  *) fail "blkid failed on $DEVICE (exit $probe); refusing to format" ;;
+esac
+
+uuid=$(blkid -p -o value -s UUID "$DEVICE")
+[ -n "$uuid" ] || fail "data disk has no filesystem UUID"
+
+mkdir -p "$MOUNT_POINT"
+if ! grep -q "^UUID=$uuid " /etc/fstab; then
+  # Drop a stale entry for the mount point (a previous, different disk).
+  sed -i "\| $MOUNT_POINT |d" /etc/fstab
+  echo "UUID=$uuid $MOUNT_POINT ext4 defaults,nofail,discard 0 2" >>/etc/fstab
+  log "added $MOUNT_POINT to /etc/fstab"
+fi
+systemctl daemon-reload
+mount -a
+findmnt "$MOUNT_POINT" >/dev/null || fail "$MOUNT_POINT is not mounted; not starting k3s"
+mkdir -p "$MOUNT_POINT/postgres"
+
+# --------------------------------------------------------------------- k3s
+
+if [ ! -x /usr/local/bin/k3s ]; then
+  log "installing k3s ${k3s_version}"
+  curl -sfL https://get.k3s.io -o /tmp/k3s-install.sh
+  INSTALL_K3S_VERSION='${k3s_version}' INSTALL_K3S_SKIP_START=true \
+    sh /tmp/k3s-install.sh server \
+    --tls-san '${static_ip}' \
+    --write-kubeconfig-mode 600
+  rm -f /tmp/k3s-install.sh
+fi
+
+# k3s must never start against an empty /mnt/data: a pod would write
+# Postgres files onto the boot disk. Written before the first start.
+mkdir -p /etc/systemd/system/k3s.service.d
+cat >/etc/systemd/system/k3s.service.d/10-data-mount.conf <<'UNIT'
+[Unit]
+RequiresMountsFor=/mnt/data
+UNIT
+systemctl daemon-reload
+systemctl enable k3s
+systemctl start k3s
+
+attempt=0
+until k3s kubectl wait --for=condition=Ready node --all --timeout=10s >/dev/null 2>&1; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -le 60 ] || fail "node not Ready"
+  sleep 5
+done
+log "node Ready"
+
+# ------------------------------------------------------- database Secret
+
+METADATA_TOKEN_URL=http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token
+SECRET_URL='https://secretmanager.googleapis.com/v1/projects/${project_id}/secrets/${secret_id}/versions/latest:access'
+
+# The value only ever travels through pipes: never a shell variable, never a
+# process argument, never output. The access token reaches curl on stdin
+# (-H @-), not on its command line.
+apply_db_secret() {
+  local access
+  access=$(curl -sf -H 'Metadata-Flavor: Google' "$METADATA_TOKEN_URL" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])') || return 1
+  printf 'Authorization: Bearer %s\n' "$access" |
+    curl -sf -H @- "$SECRET_URL" |
+    python3 -c 'import base64, json, sys; sys.stdout.write(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode())' |
+    k3s kubectl -n '${namespace}' create secret generic '${db_secret_name}' \
+      --from-file=password=/dev/stdin --dry-run=client -o yaml |
+    k3s kubectl apply -f - >/dev/null
+}
+
+{ set +x; } 2>/dev/null
+k3s kubectl create namespace '${namespace}' --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+
+# Retried: a fresh accessor grant can take a minute to propagate.
+attempt=0
+until apply_db_secret; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -le 20 ] || fail "could not create the database Secret from Secret Manager"
+  log "Secret Manager not readable yet; retrying"
+  sleep 15
+done
+log "database Secret ${namespace}/${db_secret_name} applied"
