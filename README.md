@@ -324,7 +324,7 @@ does. The ingest binary needs no database.
 ingest binary fails fast at startup otherwise. `BQ_TABLE` defaults to `readings` and `BQ_PROJECT` to the runtime project.
 
 ```bash
-make ingest-deploy                  # Terraform: ingest Cloud Run service, subscription, dataset
+make ingest-deploy                  # Terraform: pull subscription, dataset, quarantine bucket
 make ingest-publish file=doc.xml    # publish one document to the upstream topic
 make ingest-smoke                   # publish the golden file and wait for its rows
 make bq-readings                    # query the deduplicated readings_current view

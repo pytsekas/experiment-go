@@ -36,7 +36,8 @@ Variables identical on both roots:
 | `serverless_min_instances` / `_max_instances` | `0` or `1` / `5` | Fargate cannot scale to zero |
 | `serverless_cpu` / `serverless_memory` | `"1"`,`"512Mi"` or `"256"`,`"512"` | Platform-native units |
 
-GCP only: `project_id` (required), `zone`, `registry_repo`. AWS only: `vpc_cidr`.
+GCP only: `project_id` (required), `zone`, `registry_repo`, `create_ingest`, `ingest_create_topic`,
+`ingest_topic`, `ingest_topic_project`. AWS only: `vpc_cidr`.
 
 Outputs identical on both roots: `image_base`, `db_host` (Cloud SQL connection name or
 RDS endpoint), `db_password_secret` (Secret Manager id or Secrets Manager ARN),
