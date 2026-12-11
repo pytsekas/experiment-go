@@ -1,18 +1,15 @@
 package httpapi
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/pytsekas/experiment-go/internal/consumption"
 )
 
-// TestTaskRoutesAbsentWithoutTasksService covers the ingest role, which runs
-// this binary without a database and therefore leaves Deps.Tasks nil. The
+// TestTaskRoutesAbsentWithoutTasksService covers a deployment without a
+// database, which leaves Deps.Tasks nil (the ingest binary's health router). The
 // /api/v1/tasks group must not be registered in that configuration, since a
 // request reaching a handler holding a nil service would panic instead of
 // failing cleanly.
@@ -29,31 +26,6 @@ func TestTaskRoutesAbsentWithoutTasksService(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 when Tasks is nil (body: %s)", rec.Code, rec.Body.String())
-	}
-}
-
-// TestIngestRoleConfiguration exercises the router shape a deployment without
-// a database would use: no Tasks, ingest enabled. The ingest route must keep
-// working even though Tasks is nil.
-func TestIngestRoleConfiguration(t *testing.T) {
-	t.Parallel()
-
-	svc := stubIngest{t: t, ingestFn: func(_ context.Context, _ consumption.Message) (int, error) {
-		return 1, nil
-	}}
-
-	r := NewRouter(Deps{
-		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Version:      "test",
-		EnableIngest: true,
-		Ingest:       svc,
-		Verifier:     stubVerifier{},
-		Quarantine:   &stubQuarantine{},
-	})
-
-	rec := postEnvelope(t, r, envelope(t, "m-role", "<Doc/>"))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204: the ingest route must work without a Tasks service (body: %s)", rec.Code, rec.Body.String())
 	}
 }
 

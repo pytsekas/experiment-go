@@ -117,16 +117,23 @@ cover: ## Run tests and write an HTML coverage report
 	go tool cover -html=$(COVER_FILE) -o coverage.html
 	@echo "report: coverage.html"
 
+# The API binary must stay small: it may not link Google Cloud or gRPC libraries.
+.PHONY: check-api-deps
+check-api-deps: ## Fail if cmd/api links cloud or gRPC packages
+	@bad=$$(go list -deps ./cmd/api | grep -E '^(cloud\.google\.com|google\.golang\.org/(grpc|api))' || true); \
+	if [ -n "$$bad" ]; then echo "cmd/api links cloud libraries:"; echo "$$bad" | head -10; exit 1; fi
+
 .PHONY: check
-check: fmt-check vet lint test ## Everything CI runs
+check: fmt-check vet lint check-api-deps test ## Everything CI runs
 
 ## ---------------------------------------------------------------- build & run
 
 .PHONY: build
-build: ## Build the binary into bin/
+build: ## Build bin/api and bin/ingest
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) $(MAIN_PKG)
-	@echo "built $(BIN) ($(VERSION))"
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/ingest ./cmd/ingest
+	@echo "built $(BIN) and $(BIN_DIR)/ingest ($(VERSION))"
 
 .PHONY: run
 run: ## Run the API on the host against the compose database

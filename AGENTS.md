@@ -11,11 +11,14 @@ are embedded in the binary and applied with golang-migrate as a library, logging
 `log/slog`, shutdown is graceful, and the whole developer workflow is driven from the
 `Makefile`. Cloud infrastructure is Terraform-managed with `make` wrappers.
 
-The same binary also runs a second role: `internal/consumption` streams ENTSO-E market
-documents from a Pub/Sub push into BigQuery, with a GCS quarantine for
+A second binary, `cmd/ingest`, runs the other role: `internal/consumption` streams ENTSO-E
+market documents from a Pub/Sub pull subscription into BigQuery, with a GCS quarantine for
 permanently failed payloads. Two formats are registered: ESMP generation-and-load
-(`GL_MarketDocument`, 451-6) and energy account (`EnergyAccount_MarketDocument`, 451-4). It shares the image and most of the code with the API; only
-configuration (`ENABLE_INGEST_ENDPOINT` and friends) tells the two apart.
+(`GL_MarketDocument`, 451-6) and energy account (`EnergyAccount_MarketDocument`, 451-4). It shares most of the code with the API but is a separate
+binary (`bin/ingest`); it serves only `/healthz` and `/readyz`. `cmd/api` must link no
+`cloud.google.com`, `google.golang.org/grpc` or `google.golang.org/api` packages:
+`make check-api-deps` (in `make check` and CI) enforces it, so keep cloud clients out of
+anything `cmd/api` imports.
 
 This is a **Go project**. The Spring Boot / Java rules in the global `~/.claude/CLAUDE.md`
 do not apply here.
@@ -26,7 +29,7 @@ do not apply here.
 | --- | --- |
 | Module | `github.com/pytsekas/experiment-go` |
 | Go version | `go 1.25.0` in `go.mod`; local toolchain is newer and works |
-| Entry point | `cmd/api/main.go` (`api` serves, `api migrate ...` migrates) |
+| Entry point | `cmd/api/main.go` (`api` serves, `api migrate ...` migrates); `cmd/ingest/main.go` (Pub/Sub pull consumer) |
 | HTTP port | `8080` (env `HTTP_PORT`) |
 | Database | Postgres 17, driver `jackc/pgx/v5`, pool via `pgxpool` |
 | Migrations | `migrations/*.sql`, embedded with `//go:embed`, run by `internal/migrator` |
@@ -188,7 +191,7 @@ make aws-teardown-all
 - Business rules go in the service, SQL in the repository, HTTP mapping in the handler.
   Do not put validation that belongs to the domain into handlers or SQL.
 - New ingest document format: add one file to `internal/consumption/xmlfmt` implementing
-  `consumption.Parser` with a `Register` method, and register it in `cmd/api/main.go`.
+  `consumption.Parser` with a `Register` method, and register it in `cmd/ingest/main.go`.
   Nothing else should need to change — the registry dispatches on root element plus
   namespace. Normalise onto `consumption.Reading`; do not widen it for a single format.
   Readings carry two dimensions: `Direction` (consumption/production) and `Measure`
@@ -227,7 +230,7 @@ make aws-teardown-all
 ### Testing requirements
 
 - `go test ./...` and `make check` must pass. As of 2026-09-13 all four test packages pass
-  (`config`, `httpapi`, `migrator`, `task`). `cmd/api`, `database`, `logger` and
+  (`config`, `httpapi`, `migrator`, `task`, plus `consumption/pull` and the other `consumption` packages). `cmd/api`, `database`, `logger` and
   `migrations` have no tests.
 - Tests need no database. Handlers are tested against a `stubService`, the service
   against a `stubRepo`. Both stubs fail the test on any method the test did not configure,
