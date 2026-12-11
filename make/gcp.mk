@@ -185,11 +185,12 @@ k3s-kubeconfig: ## Fetch the k3s kubeconfig over IAP SSH into ~/.kube/k3s-experi
 .PHONY: k3s-flux-bootstrap
 # Export your GitHub personal access token in the variable flux expects before
 # running; flux reads it itself and this recipe never touches it. The tunnel
-# (make k3s-tunnel) must be open in another terminal.
+# (make k3s-tunnel) must be open in another terminal. --read-write-key makes the
+# deploy key writable, which image automation needs to push tag bumps to main.
 k3s-flux-bootstrap: ## Bootstrap Flux onto k3s from this repo (needs k3s-tunnel and a GitHub PAT exported)
 	flux bootstrap github --kubeconfig $(K3S_KUBECONFIG) \
 		--owner=pytsekas --repository=experiment-go --branch=main \
-		--path=deploy/flux/clusters/k3s --personal \
+		--path=deploy/flux/clusters/k3s --personal --read-write-key \
 		--components-extra=image-reflector-controller,image-automation-controller
 
 .PHONY: k3s-smoke
