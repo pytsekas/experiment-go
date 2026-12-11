@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Modelled on a real ENTSO-E 451-4 document. The quantities are real values
+  taken from one; the metering point ids are synthetic (EE-METER-n, the same
+  convention as esmp-valid.xml) because real 38ZEE-... ids name physical
+  connection points.
+
+  Between them the five series cover every Point shape the sample contains,
+  plus the restatement shape: a meter appearing in two series for the same
+  interval.
+-->
+<EnergyAccount_MarketDocument xmlns="urn:iec62325.351:tc57wg16:451-4:energyaccountdocument:4:0">
+  <mRID>2026-08-16T11:45:22Z</mRID>
+  <revisionNumber>1</revisionNumber>
+  <type>A12</type>
+  <docStatus>
+    <value>A01</value>
+  </docStatus>
+  <period.timeInterval>
+    <start>2026-08-16T07:00Z</start>
+    <end>2026-08-16T08:00Z</end>
+  </period.timeInterval>
+  <domain.mRID codingScheme="A01">10Y1001A1001A39I</domain.mRID>
+
+  <!-- Gross only: the shape 1392 of the sample's 3364 points have. -->
+  <TimeSeries>
+    <mRID>1</mRID>
+    <businessType>A64</businessType>
+    <product>8716867000030</product>
+    <objectAggregation>A02</objectAggregation>
+    <area_Domain.mRID codingScheme="A01">10Y1001A1001A39I</area_Domain.mRID>
+    <measure_Unit.name>KWH</measure_Unit.name>
+    <currency_Unit.name>EUR</currency_Unit.name>
+    <marketEvaluationPoint.mRID codingScheme="A01">EE-METER-1</marketEvaluationPoint.mRID>
+    <Period>
+      <timeInterval>
+        <start>2026-08-16T07:00Z</start>
+        <end>2026-08-16T08:00Z</end>
+      </timeInterval>
+      <resolution>PT15M</resolution>
+      <Point>
+        <position>1</position>
+        <in_Quantity.quantity>0.733</in_Quantity.quantity>
+        <out_Quantity.quantity>0.000</out_Quantity.quantity>
+      </Point>
+      <Point>
+        <position>2</position>
+        <in_Quantity.quantity>1.250</in_Quantity.quantity>
+        <out_Quantity.quantity>0.500</out_Quantity.quantity>
+      </Point>
+    </Period>
+  </TimeSeries>
+
+  <!-- Gross and net, the shape 1960 points have. Position 1 is a real sample
+       point where net is NOT max(in-out,0): in=208.100 out=4.100 yet
+       netIn=75.934, so net has to be carried rather than recomputed. -->
+  <TimeSeries>
+    <mRID>2</mRID>
+    <businessType>A64</businessType>
+    <measure_Unit.name>KWH</measure_Unit.name>
+    <marketEvaluationPoint.mRID codingScheme="A01">EE-METER-2</marketEvaluationPoint.mRID>
+    <Period>
+      <timeInterval>
+        <start>2026-08-16T07:00Z</start>
+        <end>2026-08-16T08:00Z</end>
+      </timeInterval>
+      <resolution>PT15M</resolution>
+      <Point>
+        <position>1</position>
+        <in_Quantity.quantity>208.100</in_Quantity.quantity>
+        <out_Quantity.quantity>4.100</out_Quantity.quantity>
+        <netIn_Quantity.quantity>75.934</netIn_Quantity.quantity>
+        <netOut_Quantity.quantity>0.000</netOut_Quantity.quantity>
+      </Point>
+      <Point>
+        <position>2</position>
+        <in_Quantity.quantity>0.000</in_Quantity.quantity>
+        <out_Quantity.quantity>201.367</out_Quantity.quantity>
+        <netIn_Quantity.quantity>0.000</netIn_Quantity.quantity>
+        <netOut_Quantity.quantity>71.917</netOut_Quantity.quantity>
+      </Point>
+    </Period>
+  </TimeSeries>
+
+  <!-- Net only, the shape 12 points have: no in/out at all. -->
+  <TimeSeries>
+    <mRID>3</mRID>
+    <businessType>A64</businessType>
+    <measure_Unit.name>KWH</measure_Unit.name>
+    <marketEvaluationPoint.mRID codingScheme="A01">EE-METER-3</marketEvaluationPoint.mRID>
+    <Period>
+      <timeInterval>
+        <start>2026-08-16T07:00Z</start>
+        <end>2026-08-16T08:00Z</end>
+      </timeInterval>
+      <resolution>PT15M</resolution>
+      <Point>
+        <position>1</position>
+        <netIn_Quantity.quantity>0.000</netIn_Quantity.quantity>
+        <netOut_Quantity.quantity>452.500</netOut_Quantity.quantity>
+      </Point>
+    </Period>
+  </TimeSeries>
+
+  <!-- The restatement shape. Three meters in the sample appear in two series
+       for the same interval: a full gross+net series, then a net-only one.
+       In the sample the restated values happen to be identical to the
+       originals; here they differ, because that is the case nothing upstream
+       has exercised and the parser must still emit both rows rather than
+       collapse them. Which row wins is a question for the readings_current
+       view, not for the parser. -->
+  <TimeSeries>
+    <mRID>4</mRID>
+    <businessType>A64</businessType>
+    <measure_Unit.name>KWH</measure_Unit.name>
+    <marketEvaluationPoint.mRID codingScheme="A01">EE-METER-4</marketEvaluationPoint.mRID>
+    <Period>
+      <timeInterval>
+        <start>2026-08-16T07:00Z</start>
+        <end>2026-08-16T08:00Z</end>
+      </timeInterval>
+      <resolution>PT15M</resolution>
+      <Point>
+        <position>1</position>
+        <in_Quantity.quantity>0.000</in_Quantity.quantity>
+        <out_Quantity.quantity>1317.000</out_Quantity.quantity>
+        <netIn_Quantity.quantity>0.000</netIn_Quantity.quantity>
+        <netOut_Quantity.quantity>452.500</netOut_Quantity.quantity>
+      </Point>
+    </Period>
+  </TimeSeries>
+  <TimeSeries>
+    <mRID>5</mRID>
+    <businessType>A64</businessType>
+    <measure_Unit.name>KWH</measure_Unit.name>
+    <marketEvaluationPoint.mRID codingScheme="A01">EE-METER-4</marketEvaluationPoint.mRID>
+    <Period>
+      <timeInterval>
+        <start>2026-08-16T07:00Z</start>
+        <end>2026-08-16T08:00Z</end>
+      </timeInterval>
+      <resolution>PT15M</resolution>
+      <Point>
+        <position>1</position>
+        <netIn_Quantity.quantity>0.000</netIn_Quantity.quantity>
+        <netOut_Quantity.quantity>460.250</netOut_Quantity.quantity>
+      </Point>
+    </Period>
+  </TimeSeries>
+</EnergyAccount_MarketDocument>
