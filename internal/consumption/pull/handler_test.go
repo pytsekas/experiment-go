@@ -73,6 +73,10 @@ func TestHandle(t *testing.T) {
 		},
 		{name: "ctx cancelled", payload: []byte("<x/>"), ingestErr: context.Canceled, cancelled: true, want: Nack},
 		{
+			name: "cancelled ctx, opaque error", payload: []byte("<x/>"),
+			ingestErr: errors.New("rpc error: code = Canceled"), cancelled: true, want: Nack,
+		},
+		{
 			name: "deadline", payload: []byte("<x/>"),
 			ingestErr: fmt.Errorf("parse: %w", context.DeadlineExceeded), want: Nack,
 		},
