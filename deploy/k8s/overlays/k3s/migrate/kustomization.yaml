@@ -1,0 +1,45 @@
+# Runs `api migrate up` once per image change. The Job needs the namespace,
+# service account and ConfigMap, which the apps Kustomization only applies later,
+# so they are rendered here too (identical content; apply is idempotent).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../base
+patches:
+  - path: configmap-patch.yaml
+  - target:
+      kind: Deployment
+    patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: experiment-go
+  - target:
+      kind: Service
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: experiment-go
+  - target:
+      kind: HorizontalPodAutoscaler
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: experiment-go
+  - target:
+      kind: PodDisruptionBudget
+    patch: |-
+      $patch: delete
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: experiment-go
+images:
+  - name: IMAGE_PLACEHOLDER
+    newName: ghcr.io/pytsekas/experiment-go # {"$imagepolicy": "flux-system:api:name"}
+    newTag: main-1-0291e2e # {"$imagepolicy": "flux-system:api:tag"}

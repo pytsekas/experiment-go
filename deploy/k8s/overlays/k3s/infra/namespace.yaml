@@ -1,0 +1,8 @@
+# Same manifest as base/namespace.yaml: postgres needs the namespace before the
+# apps Kustomization runs. Applying it from both places is idempotent.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: experiment-go
+  labels:
+    app.kubernetes.io/name: experiment-go

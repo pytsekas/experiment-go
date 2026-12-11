@@ -1,0 +1,18 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: migrate
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./deploy/k8s/overlays/k3s/migrate
+  # Jobs are immutable: a new image tag recreates the Job instead of failing the apply.
+  force: true
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: infra
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

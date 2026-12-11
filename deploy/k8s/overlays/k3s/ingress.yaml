@@ -1,0 +1,18 @@
+# k3s bundles Traefik, which serves the `traefik` IngressClass on the VM's public IP.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: experiment-go
+  namespace: experiment-go
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: experiment-go
+                port:
+                  number: 80

@@ -1,0 +1,97 @@
+# Pull-based ENTSO-E ingest worker: Pub/Sub subscription -> BigQuery, with a GCS
+# quarantine. It authenticates with the VM's service account via the metadata server.
+# Values mirror the Terraform naming (name = experiment-go, project mikroteenus).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: experiment-go-ingest-config
+  namespace: experiment-go
+data:
+  APP_ENV: "production"
+  HTTP_PORT: "8080"
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  BQ_PROJECT: "mikroteenus"
+  BQ_DATASET: "energy"
+  BQ_TABLE: "readings"
+  PUBSUB_SUBSCRIPTION: "experiment-go-ingest"
+  QUARANTINE_BUCKET: "mikroteenus-experiment-go-quarantine"
+  INGEST_MAX_OUTSTANDING: "1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-go-ingest
+  namespace: experiment-go
+  labels:
+    app.kubernetes.io/name: experiment-go-ingest
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: experiment-go-ingest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: experiment-go-ingest
+        app.kubernetes.io/component: ingest
+    spec:
+      serviceAccountName: experiment-go
+      # Lets in-flight messages finish and flush before SIGKILL.
+      terminationGracePeriodSeconds: 150
+      containers:
+        - name: ingest
+          image: ghcr.io/pytsekas/experiment-go-ingest
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: experiment-go-ingest-config
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: experiment-go-ingest
+  namespace: experiment-go
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: experiment-go-ingest
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
