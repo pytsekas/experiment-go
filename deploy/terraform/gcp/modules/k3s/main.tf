@@ -5,8 +5,8 @@
 # can be replaced or destroyed and a new one finds the same data and password.
 # No prevent_destroy: the separate root toggle create_k3s_data is what protects it.
 #
-# VM layer (create_vm): static IP, the VM and its firewall rules. Its boot disk
-# holds the OS and k3s state and is disposable.
+# VM layer (create_vm): its own VPC, static IP, the VM and its firewall rules.
+# The boot disk holds the OS and k3s state and is disposable.
 
 locals {
   vm_name     = "${var.name}-k3s"
@@ -59,7 +59,32 @@ resource "google_secret_manager_secret_iam_member" "vm_accessor" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
+# The guest agent ships the startup script's output to Cloud Logging.
+resource "google_project_iam_member" "vm_log_writer" {
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.vm.email}"
+}
+
 # -------------------------------------------------------------------- VM layer
+
+# A VPC of its own: the project's `default` network carries default-allow-ssh
+# (and -rdp, -icmp, -internal) from 0.0.0.0/0 with no target tags, which would
+# apply to this VM. Here the only rules are the three below. The data disk
+# does not depend on the network, so create_k3s off removes it with the VM.
+resource "google_compute_network" "this" {
+  count                   = var.create_vm ? 1 : 0
+  name                    = local.vm_name
+  auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "this" {
+  count         = var.create_vm ? 1 : 0
+  name          = local.vm_name
+  region        = var.region
+  network       = google_compute_network.this[0].id
+  ip_cidr_range = "10.20.0.0/24"
+}
 
 resource "google_compute_address" "this" {
   count  = var.create_vm ? 1 : 0
@@ -94,7 +119,7 @@ resource "google_compute_instance" "this" {
   }
 
   network_interface {
-    network = "default"
+    subnetwork = google_compute_subnetwork.this[0].id
     access_config {
       nat_ip = google_compute_address.this[0].address
     }
@@ -138,7 +163,7 @@ resource "google_compute_instance" "this" {
 resource "google_compute_firewall" "http" {
   count   = var.create_vm ? 1 : 0
   name    = "${var.name}-k3s-http"
-  network = "default"
+  network = google_compute_network.this[0].id
 
   allow {
     protocol = "tcp"
@@ -152,7 +177,7 @@ resource "google_compute_firewall" "http" {
 resource "google_compute_firewall" "iap_ssh" {
   count   = var.create_vm ? 1 : 0
   name    = "${var.name}-k3s-iap-ssh"
-  network = "default"
+  network = google_compute_network.this[0].id
 
   allow {
     protocol = "tcp"
@@ -167,7 +192,7 @@ resource "google_compute_firewall" "iap_ssh" {
 resource "google_compute_firewall" "iap_api" {
   count   = var.create_vm ? 1 : 0
   name    = "${var.name}-k3s-iap-api"
-  network = "default"
+  network = google_compute_network.this[0].id
 
   allow {
     protocol = "tcp"

@@ -24,7 +24,7 @@ variable "namespace" {
 }
 
 variable "create_vm" {
-  description = "Create the VM layer (static IP, VM, firewall). Off keeps only the data layer: disk, password, service account"
+  description = "Create the VM layer (VPC, static IP, VM, firewall). Off keeps only the data layer: disk, password, service account"
   type        = bool
 }
 
@@ -44,6 +44,6 @@ variable "k3s_version" {
 }
 
 variable "data_disk_gb" {
-  description = "Size of the persistent data disk holding Postgres"
+  description = "Size of the persistent data disk holding Postgres. Can only grow: a smaller value replaces the disk and loses the data"
   type        = number
 }

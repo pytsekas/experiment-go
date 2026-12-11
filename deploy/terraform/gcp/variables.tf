@@ -164,7 +164,7 @@ variable "create_k3s_data" {
 }
 
 variable "create_k3s" {
-  description = "Create the k3s VM layer: VM, static IP and firewall rules. Needs create_k3s_data"
+  description = "Create the k3s VM layer: its own VPC, VM, static IP and firewall rules. Needs create_k3s_data"
   type        = bool
   default     = false
 }
@@ -188,7 +188,7 @@ variable "k3s_version" {
 }
 
 variable "k3s_data_disk_gb" {
-  description = "Size of the k3s Postgres data disk in GB"
+  description = "Size of the k3s Postgres data disk in GB. Can only grow: a smaller value replaces the disk and loses the data"
   type        = number
   default     = 20
 }

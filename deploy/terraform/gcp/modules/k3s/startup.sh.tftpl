@@ -32,6 +32,9 @@ blkid -p "$DEVICE" >/dev/null 2>&1 || probe=$?
 case "$probe" in
   0) log "data disk already has a filesystem; not formatting" ;;
   2)
+    # Second opinion before a destructive step; an lsblk error aborts (set -e).
+    fstype=$(lsblk -no FSTYPE "$DEVICE")
+    [ -z "$fstype" ] || fail "lsblk reports $fstype on $DEVICE; refusing to format"
     log "data disk is blank; formatting ext4"
     mkfs.ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$DEVICE"
     ;;
@@ -55,14 +58,16 @@ mkdir -p "$MOUNT_POINT/postgres"
 
 # --------------------------------------------------------------------- k3s
 
-if [ ! -x /usr/local/bin/k3s ]; then
+# Both the binary and the unit must exist; a half-finished install is redone.
+if [ ! -x /usr/local/bin/k3s ] || [ ! -f /etc/systemd/system/k3s.service ]; then
   log "installing k3s ${k3s_version}"
-  curl -sfL https://get.k3s.io -o /tmp/k3s-install.sh
+  installer=$(mktemp)
+  curl -sfL --retry 5 --retry-connrefused https://get.k3s.io -o "$installer"
   INSTALL_K3S_VERSION='${k3s_version}' INSTALL_K3S_SKIP_START=true \
-    sh /tmp/k3s-install.sh server \
+    sh "$installer" server \
     --tls-san '${static_ip}' \
     --write-kubeconfig-mode 600
-  rm -f /tmp/k3s-install.sh
+  rm -f "$installer"
 fi
 
 # k3s must never start against an empty /mnt/data: a pod would write
@@ -89,19 +94,22 @@ log "node Ready"
 METADATA_TOKEN_URL=http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token
 SECRET_URL='https://secretmanager.googleapis.com/v1/projects/${project_id}/secrets/${secret_id}/versions/latest:access'
 
-# The value only ever travels through pipes: never a shell variable, never a
-# process argument, never output. The access token reaches curl on stdin
-# (-H @-), not on its command line.
+# The value is never a process argument and never output. The access token
+# reaches curl on stdin (-H @-), not on its command line. The manifest is
+# built completely before anything is applied: a failed or empty fetch returns
+# non-zero and leaves the existing Kubernetes Secret untouched, instead of
+# kubectl reading EOF and applying an empty password.
 apply_db_secret() {
-  local access
+  local access manifest
   access=$(curl -sf -H 'Metadata-Flavor: Google' "$METADATA_TOKEN_URL" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])') || return 1
-  printf 'Authorization: Bearer %s\n' "$access" |
+  manifest=$(printf 'Authorization: Bearer %s\n' "$access" |
     curl -sf -H @- "$SECRET_URL" |
-    python3 -c 'import base64, json, sys; sys.stdout.write(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode())' |
+    python3 -c 'import base64, json, sys; v = base64.b64decode(json.load(sys.stdin)["payload"]["data"]); v or sys.exit("empty secret payload"); sys.stdout.write(v.decode())' |
     k3s kubectl -n '${namespace}' create secret generic '${db_secret_name}' \
-      --from-file=password=/dev/stdin --dry-run=client -o yaml |
-    k3s kubectl apply -f - >/dev/null
+      --from-file=password=/dev/stdin --dry-run=client -o yaml) || return 1
+  [ -n "$manifest" ] || return 1
+  printf '%s\n' "$manifest" | k3s kubectl apply -f - >/dev/null
 }
 
 { set +x; } 2>/dev/null
