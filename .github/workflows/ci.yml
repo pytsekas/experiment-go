@@ -4,9 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
+# Inside a called workflow github.workflow is the CALLER's name, so the old
+# ${{ github.workflow }}-${{ github.ref }} group would equal the caller's own
+# group and could cancel it. The "ci-" prefix keeps this group distinct from
+# publish-<ref>, and event_name keeps a called run (push, inherited from the
+# caller) apart from PR runs. Superseded PR runs are still cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -53,8 +59,14 @@ jobs:
           path: coverage.out
 
   docker:
-    name: Docker image
+    name: Docker image (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: api, expect: DATABASE_URL }
+          - { target: ingest, expect: PUBSUB_SUBSCRIPTION }
     steps:
       - uses: actions/checkout@v4
 
@@ -64,17 +76,23 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: ${{ matrix.target }}
           push: false
           load: true
-          tags: experiment-go:ci
+          tags: experiment-go-${{ matrix.target }}:ci
           build-args: |
             VERSION=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
       - name: Smoke test the image starts and reports config errors
+        env:
+          IMAGE: experiment-go-${{ matrix.target }}:ci
+          EXPECT: ${{ matrix.expect }}
         run: |
-          # No database configured: the service must fail fast with a clear message.
-          if docker run --rm experiment-go:ci; then
-            echo "expected a non-zero exit without DATABASE_URL" && exit 1
+          # No configuration: the service must fail fast naming the missing setting.
+          if out=$(docker run --rm "$IMAGE" 2>&1); then
+            echo "expected a non-zero exit without configuration" && exit 1
           fi
+          echo "$out"
+          grep -q "$EXPECT" <<<"$out" || { echo "expected output to mention $EXPECT" && exit 1; }

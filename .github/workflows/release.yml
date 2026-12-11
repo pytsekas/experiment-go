@@ -22,7 +22,6 @@ permissions:
 
 env:
   GO_VERSION: "1.25"
-  IMAGE: ghcr.io/${{ github.repository }}
   # Tag runs are the real thing; manual runs get a throwaway version and skip publishing.
   VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-dev.{0}', github.run_number) }}
   PUBLISH: ${{ github.ref_type == 'tag' }}
@@ -76,7 +75,13 @@ jobs:
           retention-days: 7
 
   image:
-    name: Image
+    name: Image (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: api, image: "ghcr.io/${{ github.repository }}" }
+          - { target: ingest, image: "ghcr.io/${{ github.repository }}-ingest" }
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -101,16 +106,17 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUBLISH == 'true' }}
           tags: |
-            ${{ env.IMAGE }}:${{ env.VERSION }}
-            ${{ env.IMAGE }}:latest
+            ${{ matrix.image }}:${{ env.VERSION }}
+            ${{ matrix.image }}:latest
           build-args: |
             VERSION=${{ env.VERSION }}
           provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
   release:
     name: GitHub Release
@@ -136,11 +142,12 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$VERSION" dist/* \
             --title "$VERSION" \
             --generate-notes \
-            --notes "Image: \`${IMAGE}:${VERSION}\`" \
+            --notes "Images: \`ghcr.io/${REPO}:${VERSION}\`, \`ghcr.io/${REPO}-ingest:${VERSION}\`" \
             $prerelease
