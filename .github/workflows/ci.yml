@@ -35,6 +35,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: API links no cloud libraries
+        run: make check-api-deps
+
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:

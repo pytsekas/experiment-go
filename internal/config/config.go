@@ -31,22 +31,30 @@ type Features struct {
 	BurnEndpoint bool
 }
 
-// Ingest holds the Pub/Sub push ingest settings. Everything but Enabled is
-// required once Enabled is true, and validate enforces that.
+// Role selects which binary is loading the configuration, and therefore which
+// settings are required.
+type Role int
+
+const (
+	// RoleAPI is the HTTP API; it needs a database.
+	RoleAPI Role = iota
+	// RoleIngest is the Pub/Sub pull consumer; it needs the ingest settings
+	// and never touches Postgres.
+	RoleIngest
+)
+
+// Ingest holds the Pub/Sub pull ingest settings. Everything except BQProject
+// is required for RoleIngest, and validate enforces that.
 type Ingest struct {
-	// Enabled registers POST /internal/pubsub/consumption. It is on for the
-	// ingest service and off for the API service, which is how one image
-	// serves both roles.
-	Enabled bool
-	// Audience is the expected `aud` claim: the ingest service's own URL.
-	Audience string
-	// PushServiceAccount is the expected token email claim.
-	PushServiceAccount string
-	BQProject          string // empty means the runtime project
-	BQDataset          string
-	BQTable            string
-	QuarantineBucket   string
-	BatchRows          int
+	// Subscription is the Pub/Sub pull subscription to consume.
+	Subscription string
+	// MaxOutstanding caps unacknowledged messages held at once.
+	MaxOutstanding   int
+	BQProject        string // empty means the runtime project
+	BQDataset        string
+	BQTable          string
+	QuarantineBucket string
+	BatchRows        int
 }
 
 // Migrate holds the schema migration settings.
@@ -93,7 +101,7 @@ func (c Config) IsProduction() bool {
 }
 
 // Load reads the configuration from the environment and validates it.
-func Load() (Config, error) {
+func Load(role Role) (Config, error) {
 	cfg := Config{
 		Env: env("APP_ENV", "development"),
 		HTTP: HTTP{
@@ -122,28 +130,27 @@ func Load() (Config, error) {
 			BurnEndpoint: envBool("ENABLE_BURN_ENDPOINT", false),
 		},
 		Ingest: Ingest{
-			Enabled:            envBool("ENABLE_INGEST_ENDPOINT", false),
-			Audience:           env("PUBSUB_AUDIENCE", ""),
-			PushServiceAccount: env("PUBSUB_PUSH_SERVICE_ACCOUNT", ""),
-			BQProject:          env("BQ_PROJECT", ""),
-			BQDataset:          env("BQ_DATASET", ""),
-			BQTable:            env("BQ_TABLE", "readings"),
-			QuarantineBucket:   env("QUARANTINE_BUCKET", ""),
-			BatchRows:          envInt("INGEST_BATCH_ROWS", 5000),
+			Subscription:     env("PUBSUB_SUBSCRIPTION", ""),
+			MaxOutstanding:   envInt("INGEST_MAX_OUTSTANDING", 1),
+			BQProject:        env("BQ_PROJECT", ""),
+			BQDataset:        env("BQ_DATASET", ""),
+			BQTable:          env("BQ_TABLE", "readings"),
+			QuarantineBucket: env("QUARANTINE_BUCKET", ""),
+			BatchRows:        envInt("INGEST_BATCH_ROWS", 5000),
 		},
 	}
 
-	return cfg, cfg.validate()
+	return cfg, cfg.validate(role)
 }
 
-func (c Config) validate() error {
+func (c Config) validate(role Role) error {
 	if c.HTTP.Port < 1 || c.HTTP.Port > 65535 {
 		return fmt.Errorf("config: HTTP_PORT %d out of range", c.HTTP.Port)
 	}
 
-	// The ingest service has no reason to reach Postgres, so a database is
-	// required only when this process serves the API.
-	if !c.Ingest.Enabled && c.DB.DSN == "" {
+	// The ingest role has no reason to reach Postgres, so a database is
+	// required only for the API.
+	if role == RoleAPI && c.DB.DSN == "" {
 		return fmt.Errorf("config: DATABASE_URL (or POSTGRES_*) must be set")
 	}
 	if c.DB.MinConns > c.DB.MaxConns {
@@ -154,35 +161,33 @@ func (c Config) validate() error {
 	default:
 		return fmt.Errorf("config: LOG_FORMAT %q must be json or text", c.Logger.Format)
 	}
-	if err := c.Ingest.validate(); err != nil {
-		return err
+	if role == RoleIngest {
+		return c.Ingest.validate()
 	}
 
 	return nil
 }
 
 func (i Ingest) validate() error {
-	if !i.Enabled {
-		return nil
-	}
-
 	for _, missing := range []struct {
 		key   string
 		value string
 	}{
-		{"PUBSUB_AUDIENCE", i.Audience},
-		{"PUBSUB_PUSH_SERVICE_ACCOUNT", i.PushServiceAccount},
+		{"PUBSUB_SUBSCRIPTION", i.Subscription},
 		{"BQ_DATASET", i.BQDataset},
 		{"BQ_TABLE", i.BQTable},
 		{"QUARANTINE_BUCKET", i.QuarantineBucket},
 	} {
 		if missing.value == "" {
-			return fmt.Errorf("config: %s must be set when ENABLE_INGEST_ENDPOINT is true", missing.key)
+			return fmt.Errorf("config: %s must be set for the ingest role", missing.key)
 		}
 	}
 
 	if i.BatchRows < 1 {
 		return fmt.Errorf("config: INGEST_BATCH_ROWS %d must be positive", i.BatchRows)
+	}
+	if i.MaxOutstanding < 1 {
+		return fmt.Errorf("config: INGEST_MAX_OUTSTANDING %d must be positive", i.MaxOutstanding)
 	}
 
 	return nil

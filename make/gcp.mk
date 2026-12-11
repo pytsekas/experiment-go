@@ -39,7 +39,6 @@ SQL_USER       ?= app
 SQL_PASSWORD_CMD = gcloud secrets versions access latest --secret=$(APP_NAME)-db-password --project=$(PROJECT_ID)
 
 RUN_SERVICE     = $(APP_NAME)
-INGEST_SERVICE  = $(APP_NAME)-ingest
 GKE_CLUSTER     = $(APP_NAME)
 GKE_NODES      ?= 2
 GKE_MACHINE    ?= e2-standard-2
@@ -146,25 +145,23 @@ teardown-all: ## Delete everything billable on GCP (one terraform apply)
 	$(TF_APPLY)
 	@echo "left in place: APIs + Artifact Registry images (a few cents/month)"
 	@echo "  full wipe including the repo: $(TF) destroy $(TF_VARS)"
-	@echo "  ingest (if deployed): the Cloud Run service, subscription, DLQ and topic are"
-	@echo "  gone too; the BigQuery dataset/table/view, quarantine bucket and service"
-	@echo "  accounts remain — see deploy/README.md's Ingest phase"
+	@echo "  ingest (if deployed) is gated on create_ingest alone, so teardown-all leaves it:"
+	@echo "  topic, subscription, DLQ, BigQuery dataset, quarantine bucket and service"
+	@echo "  account stay until you remove ingest.auto.tfvars and apply — see deploy/README.md's Ingest phase"
 
 ## ---------------------------------------------------------------- ingest
-# Unlike create_db/create_k8s, this layer has no teardown-* target of its own —
-# but teardown-all still reaches most of it indirectly: removing
-# serverless.auto.tfvars clears var.image, and the ingest Cloud Run service,
-# its push subscription, the dead-letter topic/subscription and (since
-# ingest_create_topic defaults to true) the upstream topic are all gated on
-# create_ingest && image != "", so they are destroyed along with the app.
-# What survives is only what is gated on create_ingest alone: the BigQuery
-# dataset/table/view (the table also ships with deletion_protection = true),
-# the quarantine bucket, and the two service accounts — none of which costs
-# enough to bother removing by hand. See deploy/README.md's Ingest phase for
-# how to remove those too, if you want them gone.
+# Unlike create_db/create_k8s, this layer has no teardown-* target of its own,
+# and teardown-all does not reach it: everything here (the topic when
+# ingest_create_topic is true, the pull subscription, the dead-letter topic
+# and subscription, the BigQuery dataset/table/view, the quarantine bucket and
+# the ingest service account) is gated on create_ingest alone, and teardown-all
+# only removes the serverless, k8s and db toggle files. The table also ships
+# with deletion_protection = true. Nothing here costs enough to bother, but see
+# deploy/README.md's Ingest phase for how to remove it. The ingest worker itself
+# runs in k3s and pulls from the subscription; it is not a Terraform resource.
 
 .PHONY: ingest-deploy
-ingest-deploy: ## Terraform: ingest service, Pub/Sub subscription and BigQuery dataset (needs image-push first)
+ingest-deploy: ## Terraform: Pub/Sub pull subscription, BigQuery dataset, quarantine bucket, ingest service account
 	@echo 'create_ingest = true' > $(TF_DIR)/ingest.auto.tfvars
 	$(TF_APPLY)
 
@@ -197,7 +194,7 @@ ingest-smoke: ## Publish the golden file under a fresh run id and wait for its r
 		if [ "$$n" -ge 6 ]; then echo "$$n rows present for $$id"; exit 0; fi; \
 		sleep 2; \
 	done; \
-	echo "no rows for $$id after 60s — check: gcloud run services logs read $(INGEST_SERVICE) --project=$(PROJECT_ID) --region=$(REGION)"; \
+	echo "no rows for $$id after 60s — check the ingest worker logs (it runs in k3s) and the subscription backlog"; \
 	exit 1
 
 .PHONY: bq-readings

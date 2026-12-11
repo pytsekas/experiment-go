@@ -28,7 +28,7 @@ BigQuery — and can be deployed independently of that ladder any time after pha
                               ▲
    phase 7                    │ k6: local or as an in-cluster Job
 
-   phase 4  Pub/Sub push ──▶ Cloud Run (ingest, no database) ──▶ BigQuery
+   phase 4  Pub/Sub pull ◀── ingest in k3s (no database) ──▶ BigQuery
                               └─ permanent failures ──▶ GCS quarantine bucket
 ```
 
@@ -174,17 +174,14 @@ the connection pool warming up.
 
 ## Phase 4 — Ingest: Pub/Sub to BigQuery
 
-A second, database-free Cloud Run service (`experiment-go-ingest`) receives a Pub/Sub
-push, streams the document through whichever ENTSO-E parser its root element selects —
-generation-and-load (`GL_MarketDocument`) or energy account (`EnergyAccount_MarketDocument`)
-— and appends the readings to BigQuery. It shares the image with the API service — only its configuration differs —
-and runs as its own service account (`experiment-go-ingest`), separate from the one
-Pub/Sub signs its push requests with (`experiment-go-push`).
+Ingest runs in k3s and pulls; see the k3s phase. Terraform provides what it reads and
+writes: the Pub/Sub pull subscription (`experiment-go-ingest`) with its dead-letter topic,
+the BigQuery dataset, the quarantine bucket, and a dedicated service account
+(`experiment-go-ingest`) holding `roles/pubsub.subscriber` on the subscription.
 
 ```bash
-make image-push                     # if you have not already (Phase 2)
-make ingest-deploy                  # Terraform: dataset, quarantine bucket, ingest
-                                     # service, push subscription — behind create_ingest
+make ingest-deploy                  # Terraform: pull subscription, dataset, quarantine
+                                     # bucket, service account — behind create_ingest
 make ingest-smoke                   # publish the golden test file, poll until it lands
 make ingest-publish file=doc.xml    # publish any document to the topic
 make bq-readings                    # the deduplicated readings_current view
@@ -195,10 +192,9 @@ make bq-readings                    # the deduplicated readings_current view
 
 `ingest-smoke` publishes a copy of `internal/consumption/xmlfmt/testdata/esmp-valid.xml`
 with its metering point ids rewritten to a run-specific value, then polls BigQuery for up
-to 60 seconds. A failure here almost always means the push subscription's identity lacks
-`roles/run.invoker` on the ingest service, or the ingest service's own account lacks
-`roles/bigquery.dataEditor` — `gcloud run services logs read experiment-go-ingest` is the
-first place to look.
+to 60 seconds. It needs the ingest worker running (k3s phase); a failure here usually
+means the worker is not running, or its identity lacks `roles/pubsub.subscriber` on the
+subscription or `roles/bigquery.dataEditor` on the dataset.
 
 A document the parser rejects, or one Pub/Sub could not even deliver as valid JSON, is
 acknowledged rather than retried forever, and its raw bytes land in the quarantine bucket
@@ -223,8 +219,8 @@ over the full history is the mistake that turns "negligible" into a bill.
 API sends a proto descriptor built from `bqsink.TableSchema()`, and the managed stream is
 lazy — it does not check the table at startup, so a mismatch surfaces on the first
 append, not as a failed container start. `classify` in `internal/consumption/bqsink`
-treats `InvalidArgument` as permanent, and `internal/httpapi` answers a permanent failure
-with 200 plus a quarantine write. A new image reaching Cloud Run before `terraform apply`
+treats `InvalidArgument` as permanent, and the pull handler acks a permanent failure
+after a quarantine write. A new image reaching the worker before `terraform apply`
 has added the column therefore **quarantines and acknowledges every message in that
 window**, silently. Run `terraform apply` first, then `make image-push` and the redeploy.
 The same window opens for a few minutes after a first apply while the
@@ -237,20 +233,18 @@ in this schema is `REQUIRED`, so Terraform's `tables.patch` is rejected. Either 
 column as `NULLABLE` and rely on the Go-side `Reading.Validate` to keep it populated, or
 recreate the table: set `deletion_protection = false`, export, apply, reload.
 
-**`make teardown-all` destroys most of the ingest path — it does not leave it alone.** It
-removes `serverless.auto.tfvars`, which clears `var.image`; the ingest Cloud Run service,
-the push subscription, the dead-letter topic and its subscription, and — because
-`ingest_create_topic` defaults to `true` — the upstream topic itself are all gated on
-`create_ingest && image != ""`, so a `teardown-all` after an `ingest-deploy` destroys all
-of them. What survives is only what is gated on `create_ingest` alone: the BigQuery
-dataset, the `readings` table (which also ships with `deletion_protection = true`) and
-the `readings_current` view, the quarantine bucket, and the two service accounts. None of
-that is worth chasing down: the storage is cents per million rows, the bucket already has
-a 90-day lifecycle rule, and service accounts are free. Removing it anyway means `rm
+**`make teardown-all` does not touch the ingest path.** It removes the serverless, k8s
+and db toggle files; everything ingest-related (the topic when `ingest_create_topic` is
+`true`, the pull subscription, the dead-letter topic and its subscription, the BigQuery
+dataset, the `readings` table (which also ships with `deletion_protection = true`) and the
+`readings_current` view, the quarantine bucket, and the service account) is gated on
+`create_ingest` alone, so it stays until you remove it. None of that is worth chasing
+down: the storage is cents per million rows, the bucket already has a 90-day lifecycle
+rule, and service accounts are free. Removing it anyway means `rm
 deploy/terraform/gcp/ingest.auto.tfvars`, then either turning `deletion_protection` off in
 `terraform/gcp/modules/warehouse/main.tf` before applying, or `terraform state rm` the
-resources you want out of future plans. Re-running `make ingest-deploy` after a
-`teardown-all` recreates the service, subscription and topic from scratch.
+resources you want out of future plans. Re-running `make ingest-deploy` afterwards
+recreates the subscription and topic from scratch.
 
 ## Phase 5 — GKE
 

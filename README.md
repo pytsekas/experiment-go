@@ -44,7 +44,6 @@ make run     # run the API on the host with text logs and debug level
 | PUT    | `/api/v1/tasks/:id`  | Replace a task (`title` and `done`)           |
 | DELETE | `/api/v1/tasks/:id`  | Delete a task — 204                           |
 | GET    | `/api/v1/burn?ms=N`  | Burns CPU for N ms — only when `ENABLE_BURN_ENDPOINT=true` |
-| POST   | `/internal/pubsub/consumption` | Pub/Sub push: parse a consumption document into BigQuery — only when `ENABLE_INGEST_ENDPOINT=true` |
 
 ```bash
 curl -s localhost:8080/api/v1/tasks \
@@ -68,7 +67,8 @@ request.
 ## Layout
 
 ```
-cmd/api/                  entrypoint: config, wiring, signal handling
+cmd/api/                  API entrypoint: config, wiring, signal handling
+cmd/ingest/               ingest entrypoint: Pub/Sub pull consumer, health probes only
 internal/config/          environment-based configuration + validation
 internal/logger/          slog setup (json|text, level from env)
 internal/database/        pgx connection pool
@@ -148,16 +148,15 @@ All configuration comes from the environment (see `.env.example`). `make up` and
 | `DB_CONNECT_TIMEOUT`     | `10s`         | Startup ping budget                        |
 | `MIGRATE_ON_START`       | `false`       | Apply migrations on boot; compose sets it  |
 | `ENABLE_BURN_ENDPOINT`   | `false`       | Exposes the CPU-burn endpoint for load tests |
-| `ENABLE_INGEST_ENDPOINT` | `false`       | Registers the Pub/Sub push route; on for the ingest service only |
-| `PUBSUB_AUDIENCE`        | —             | Expected OIDC `aud` claim — a constant shared with the Pub/Sub subscription, not the service's own URL |
-| `PUBSUB_PUSH_SERVICE_ACCOUNT` | —        | Expected OIDC token email claim            |
+| `PUBSUB_SUBSCRIPTION`    | —             | Ingest only: pull subscription id          |
+| `INGEST_MAX_OUTSTANDING` | `1`           | Ingest only: unacked messages held at once |
 | `BQ_PROJECT`             | —             | BigQuery project; empty uses the runtime project |
 | `BQ_DATASET` / `BQ_TABLE`| — / `readings`| Destination table for parsed readings      |
 | `QUARANTINE_BUCKET`      | —             | GCS bucket for permanently failed payloads |
 | `INGEST_BATCH_ROWS`      | `5000`        | Rows per BigQuery Storage Write append     |
 
 The service fails fast on startup if the configuration is invalid or Postgres is
-unreachable (Postgres is not required when `ENABLE_INGEST_ENDPOINT=true`), so a bad
+unreachable (the ingest binary needs no Postgres), so a bad
 deploy never reports itself as healthy.
 
 ## Docker
@@ -258,21 +257,21 @@ golang-migrate, so swapping in [goose](https://github.com/pressly/goose) or
 
 ## Ingest
 
-The same binary also runs a second role. An ENTSO-E market document arrives as
-a Pub/Sub push to `POST /internal/pubsub/consumption`, is streamed through a
+The `ingest` binary (`cmd/ingest`, built to `bin/ingest`) is the second role. It pulls
+ENTSO-E market documents from a Pub/Sub subscription, serves only `/healthz` and `/readyz`
+(ready once the subscriber is receiving), and each document is streamed through a
 decoder-based parser whose memory stays proportional to one batch of readings rather than
 the whole document, and its readings are appended to BigQuery through the Storage Write
-API. A permanently invalid payload — one the parser rejects, or one Pub/Sub could not
-even deliver as valid JSON — is acknowledged (200) and parked in a GCS quarantine bucket
+API. A permanently invalid payload — one the parser rejects — is acknowledged and parked in a GCS quarantine bucket
 under a key that includes a timestamp and a digest of the message id, instead of being
-retried forever. A transient storage failure replies 503 so Pub/Sub retries the delivery,
+retried forever. A transient storage failure nacks the message so Pub/Sub redelivers it,
 and duplicate rows from a retry are resolved by the `readings_current` view rather than
 prevented at write time.
 
 ### Document formats
 
 A registry maps a document's root element to the parser that understands it, so a new
-format is a new file in `internal/consumption/xmlfmt` plus one line in `cmd/api/main.go`.
+format is a new file in `internal/consumption/xmlfmt` plus one line in `cmd/ingest/main.go`.
 A document whose root element matches nothing registered is quarantined, not retried.
 
 | Root element | Namespace | Parser |
@@ -307,27 +306,25 @@ unspecified. In the observed samples the restated values are identical, so the c
 invisible; if a source ever restates with *different* values, picking a winner needs a
 deterministic tie-break (a document-order column) that does not exist yet.
 
-One image serves both roles — the API and the ingest service are the same container,
-distinguished only by `ENABLE_INGEST_ENDPOINT` and the settings below it. The ingest role
-needs no database: `internal/config` makes Postgres optional once
-`ENABLE_INGEST_ENDPOINT=true`.
+The API and ingest are separate binaries, both built with `-tags nomsgpack` (gin's MessagePack
+binding is unused; dropping it saves ~6 MB). The API links no Google Cloud or gRPC
+libraries; `make check-api-deps` (part of `make check` and CI) fails if `cmd/api` ever
+does. The ingest binary needs no database.
 
 | Variable                      | Default        | Notes                                    |
 | ------------------------------ | -------------- | ---------------------------------------- |
-| `ENABLE_INGEST_ENDPOINT`       | `false`        | Registers the push route. On for the ingest service only. |
-| `PUBSUB_AUDIENCE`              | —              | Expected OIDC `aud` claim — a constant shared with the Pub/Sub subscription, not the service's own URL |
-| `PUBSUB_PUSH_SERVICE_ACCOUNT`  | —              | Expected OIDC token email claim |
+| `PUBSUB_SUBSCRIPTION`          | —              | Pull subscription id (required) |
+| `INGEST_MAX_OUTSTANDING`       | `1`            | Unacked messages held at once |
 | `BQ_PROJECT`                   | —              | BigQuery project; empty uses the runtime project |
 | `BQ_DATASET` / `BQ_TABLE`      | — / `readings` | Destination table for parsed readings |
 | `QUARANTINE_BUCKET`            | —              | GCS bucket for permanently failed payloads |
 | `INGEST_BATCH_ROWS`            | `5000`         | Rows per BigQuery Storage Write append |
 
-`PUBSUB_AUDIENCE`, `PUBSUB_PUSH_SERVICE_ACCOUNT`, `BQ_DATASET` and `QUARANTINE_BUCKET`
-must all be set once `ENABLE_INGEST_ENDPOINT=true` — the service fails fast at startup
-otherwise. `BQ_TABLE` defaults to `readings` and `BQ_PROJECT` to the runtime project.
+`PUBSUB_SUBSCRIPTION`, `BQ_DATASET` and `QUARANTINE_BUCKET` must all be set — the
+ingest binary fails fast at startup otherwise. `BQ_TABLE` defaults to `readings` and `BQ_PROJECT` to the runtime project.
 
 ```bash
-make ingest-deploy                  # Terraform: ingest Cloud Run service, subscription, dataset
+make ingest-deploy                  # Terraform: pull subscription, dataset, quarantine bucket
 make ingest-publish file=doc.xml    # publish one document to the upstream topic
 make ingest-smoke                   # publish the golden file and wait for its rows
 make bq-readings                    # query the deduplicated readings_current view
@@ -367,7 +364,7 @@ make teardown-all                  # stop paying for all of it    (AWS: make aws
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request. It
-checks tidiness, formatting, `go vet`, golangci-lint and race-enabled tests, then builds
+checks tidiness, formatting, `go vet`, that `cmd/api` links no cloud libraries, golangci-lint and race-enabled tests, then builds
 the Docker image with layer caching and asserts the binary exits non-zero when required
 configuration is missing. `make check` runs the same lint-and-test half locally.
 

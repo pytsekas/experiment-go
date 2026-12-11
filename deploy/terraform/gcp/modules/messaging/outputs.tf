@@ -4,7 +4,7 @@ output "topic" {
 }
 
 output "subscription" {
-  description = "Push subscription feeding the ingest service"
+  description = "Pull subscription the ingest worker reads"
   value       = google_pubsub_subscription.ingest.name
 }
 

@@ -7,6 +7,8 @@ BIN_DIR     := bin
 BIN         := $(BIN_DIR)/api
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS     := -s -w -X main.version=$(VERSION)
+# gin's MessagePack binding is unused; dropping it saves about 6 MB.
+GO_TAGS     ?= nomsgpack
 COVER_FILE  := coverage.out
 
 DOCKER_IMAGE ?= $(APP_NAME)
@@ -33,7 +35,7 @@ LOCAL_DB_URL    := postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@localhost:$(
 DOCKER_DB_URL   := postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@host.docker.internal:$(POSTGRES_PORT)/$(POSTGRES_DB)?sslmode=disable
 COMPOSE_NETWORK ?= $(APP_NAME)_default
 # Migrations are embedded in the binary: `api migrate ...` is the whole tool.
-MIGRATE      := DATABASE_URL="$(LOCAL_DB_URL)" go run $(MAIN_PKG) migrate
+MIGRATE      := DATABASE_URL="$(LOCAL_DB_URL)" go run -tags "$(GO_TAGS)" $(MAIN_PKG) migrate
 # Same commands through the built image instead of the host toolchain:
 MIGRATE_DOCKER := $(COMPOSE) run --rm api migrate
 
@@ -117,20 +119,28 @@ cover: ## Run tests and write an HTML coverage report
 	go tool cover -html=$(COVER_FILE) -o coverage.html
 	@echo "report: coverage.html"
 
+# The API binary must stay small: it may not link Google Cloud or gRPC libraries.
+.PHONY: check-api-deps
+check-api-deps: ## Fail if cmd/api links cloud or gRPC packages
+	@out=$$(go list -deps ./cmd/api) || { echo "go list failed"; exit 1; }; \
+	bad=$$(echo "$$out" | grep -E '^(cloud\.google\.com|google\.golang\.org/(grpc|api))' || true); \
+	if [ -n "$$bad" ]; then echo "cmd/api links cloud libraries:"; echo "$$bad" | head -10; exit 1; fi
+
 .PHONY: check
-check: fmt-check vet lint test ## Everything CI runs
+check: fmt-check vet lint check-api-deps test ## Everything CI runs
 
 ## ---------------------------------------------------------------- build & run
 
 .PHONY: build
-build: ## Build the binary into bin/
+build: ## Build bin/api and bin/ingest
 	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) $(MAIN_PKG)
-	@echo "built $(BIN) ($(VERSION))"
+	CGO_ENABLED=0 go build -tags "$(GO_TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) $(MAIN_PKG)
+	CGO_ENABLED=0 go build -tags "$(GO_TAGS)" -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/ingest ./cmd/ingest
+	@echo "built $(BIN) and $(BIN_DIR)/ingest ($(VERSION))"
 
 .PHONY: run
 run: ## Run the API on the host against the compose database
-	DATABASE_URL="$(LOCAL_DB_URL)" MIGRATE_ON_START=true LOG_FORMAT=text LOG_LEVEL=debug go run $(MAIN_PKG)
+	DATABASE_URL="$(LOCAL_DB_URL)" MIGRATE_ON_START=true LOG_FORMAT=text LOG_LEVEL=debug go run -tags "$(GO_TAGS)" $(MAIN_PKG)
 
 .PHONY: clean
 clean: ## Remove build and coverage artifacts

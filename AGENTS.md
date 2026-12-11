@@ -11,11 +11,14 @@ are embedded in the binary and applied with golang-migrate as a library, logging
 `log/slog`, shutdown is graceful, and the whole developer workflow is driven from the
 `Makefile`. Cloud infrastructure is Terraform-managed with `make` wrappers.
 
-The same binary also runs a second role: `internal/consumption` streams ENTSO-E market
-documents from a Pub/Sub push into BigQuery, with a GCS quarantine for
+A second binary, `cmd/ingest`, runs the other role: `internal/consumption` streams ENTSO-E
+market documents from a Pub/Sub pull subscription into BigQuery, with a GCS quarantine for
 permanently failed payloads. Two formats are registered: ESMP generation-and-load
-(`GL_MarketDocument`, 451-6) and energy account (`EnergyAccount_MarketDocument`, 451-4). It shares the image and most of the code with the API; only
-configuration (`ENABLE_INGEST_ENDPOINT` and friends) tells the two apart.
+(`GL_MarketDocument`, 451-6) and energy account (`EnergyAccount_MarketDocument`, 451-4). It shares most of the code with the API but is a separate
+binary (`bin/ingest`); it serves only `/healthz` and `/readyz`. `cmd/api` must link no
+`cloud.google.com`, `google.golang.org/grpc` or `google.golang.org/api` packages:
+`make check-api-deps` (in `make check` and CI) enforces it, so keep cloud clients out of
+anything `cmd/api` imports.
 
 This is a **Go project**. The Spring Boot / Java rules in the global `~/.claude/CLAUDE.md`
 do not apply here.
@@ -26,12 +29,12 @@ do not apply here.
 | --- | --- |
 | Module | `github.com/pytsekas/experiment-go` |
 | Go version | `go 1.25.0` in `go.mod`; local toolchain is newer and works |
-| Entry point | `cmd/api/main.go` (`api` serves, `api migrate ...` migrates) |
+| Entry point | `cmd/api/main.go` (`api` serves, `api migrate ...` migrates); `cmd/ingest/main.go` (Pub/Sub pull consumer) |
 | HTTP port | `8080` (env `HTTP_PORT`) |
 | Database | Postgres 17, driver `jackc/pgx/v5`, pool via `pgxpool` |
 | Migrations | `migrations/*.sql`, embedded with `//go:embed`, run by `internal/migrator` |
 | Lint | `golangci-lint` v2 config in `.golangci.yml`, binary installed into `bin/` |
-| Workflows | `.github/workflows/ci.yml` (tidy check, gofmt, vet, lint, race tests, Docker build) and `release.yml` (`v*` tags: cross-compiled binaries + multi-arch image + GitHub Release) |
+| Workflows | `.github/workflows/ci.yml` (tidy check, gofmt, vet, `check-api-deps`, lint, race tests, Docker build) and `release.yml` (`v*` tags: cross-compiled binaries + multi-arch image + GitHub Release) |
 | Version control | **No `.git` directory as of 2026-09-13.** `VERSION` falls back to `dev`. |
 | Cloud project | GCP: `mikroteenus` (gcloud config, `deploy/terraform/gcp/terraform.tfvars`). AWS: no credentials on this machine |
 | Region / zone | `europe-north1` / `europe-north1-b` |
@@ -42,7 +45,7 @@ do not apply here.
 | --- | --- |
 | `Makefile` | Single source of truth for every command: build, test, lint, compose, migrations, GCP, k8s, k6. `make` alone prints help. |
 | `README.md` | Human-facing overview: endpoints, config table, Docker and migration usage. Keep in sync when behaviour changes. |
-| `go.mod` / `go.sum` | Nine direct deps: gin, golang-migrate, google/uuid, pgx, plus the ingest role's cloud.google.com/go/bigquery, cloud.google.com/go/storage, google.golang.org/api, google.golang.org/grpc, google.golang.org/protobuf. |
+| `go.mod` / `go.sum` | Ten direct deps: gin, golang-migrate, google/uuid, pgx, plus the ingest binary's cloud.google.com/go/bigquery, cloud.google.com/go/pubsub/v2 (v2.8+ needs Go 1.26, so stay on v2.7), cloud.google.com/go/storage, google.golang.org/api, google.golang.org/grpc, google.golang.org/protobuf. |
 | `Dockerfile` | Two-stage build. `golang:1.25-alpine` builder, `alpine:3.22` runtime, non-root uid 10001, `HEALTHCHECK` on `/healthz`, `MIGRATE_ON_START=false` by default. |
 | `docker-compose.yml` | `db` (postgres:17-alpine, healthcheck, `pgdata` volume) and `api` (waits for db, migrates on boot). |
 | `.golangci.yml` | Standard linters plus bodyclose, errorlint, gocritic, gosec, misspell, nilerr, noctx, revive, unconvert, unparam. goimports local prefix is the module path. |
@@ -54,6 +57,7 @@ do not apply here.
 
 | Directory | Purpose |
 | --- | --- |
+| `cmd/ingest/` | `main.go` wires config, logger, BigQuery sink, GCS quarantine, parsers and the Pub/Sub pull subscriber; serves `/healthz` and `/readyz` (ready once receiving). Exits non-zero with `fatal: ...` on bad config. |
 | `cmd/api/` | `main.go` wires config, logger, pool, service and router; `migrate.go` implements `api migrate up|down|version|force`. |
 | `internal/config/` | 12-factor env loading with defaults and validation. Fails fast when no DSN, bad port, bad log format, or `DB_MIN_CONNS > DB_MAX_CONNS`. |
 | `internal/logger/` | `slog` handler factory: `json` or `text`, level from env. |
@@ -63,7 +67,7 @@ do not apply here.
 | `internal/httpapi/` | Gin router, middleware (request ID, structured request log, panic recovery), handlers (`tasks.go`, `health.go`, `burn.go`), response envelope, `http.Server` lifecycle. |
 | `migrations/` | `000001_create_tasks_table.{up,down}.sql` plus `embed.go`. New pairs via `make migrate-new name=x`. |
 | `deploy/k8s/` | Kustomize: `base/` cloud-neutral manifests, `overlays/gke/` adds the Cloud SQL proxy sidecar and GKE LB, `overlays/eks/` sets the RDS host, `sslmode=require` and an NLB. Placeholders `IMAGE_PLACEHOLDER`, `SQL_INSTANCE_PLACEHOLDER`, `RDS_HOST_PLACEHOLDER` are filled by `make k8s-render`. |
-| `deploy/terraform/` | `gcp/` and `aws/` roots with an identical contract (`README.md` there). Same-named modules `registry`, `database`, `serverless`, `kubernetes` (+ `network` on AWS). Toggles `create_db`, `image`, `create_k8s` via `*.auto.tfvars`. Passwords generated by Terraform into Secret Manager / Secrets Manager. Local state, gitignored. GCP only, so far: `create_ingest` adds a second `serverless` instance (`experiment-go-ingest`), the `warehouse` module (BigQuery dataset/table/view) and the `messaging` module (Pub/Sub push subscription + DLQ) — see `internal/consumption/`. |
+| `deploy/terraform/` | `gcp/` and `aws/` roots with an identical contract (`README.md` there). Same-named modules `registry`, `database`, `serverless`, `kubernetes` (+ `network` on AWS). Toggles `create_db`, `image`, `create_k8s` via `*.auto.tfvars`. Passwords generated by Terraform into Secret Manager / Secrets Manager. Local state, gitignored. GCP only, so far: `create_ingest` adds the ingest service account, quarantine bucket, the `warehouse` module (BigQuery dataset/table/view) and the `messaging` module (Pub/Sub pull subscription + DLQ); the ingest worker itself runs in k3s, not Cloud Run — see `internal/consumption/`. |
 | `deploy/README.md` | Phase-by-phase GCP walkthrough with costs, teardown and a gotchas list. `deploy/terraform/README.md` explains the contract; `deploy/terraform/gcp/README.md` and `aws/README.md` hold the toggle files, import commands and troubleshooting. |
 | `loadtest/k6/` | `smoke.js` (deploy check, 5 iterations), `load.js` (constant arrival rate, read-heavy), `stress.js` (ramping load on the burn endpoint), `job.yaml` to run k6 in-cluster. |
 | `bin/` | Build output and the locally installed `golangci-lint`. Gitignored. |
@@ -142,7 +146,7 @@ make lint-fix                   # golangci-lint --fix
 Build and image:
 
 ```bash
-make build                      # static binary to bin/api, version via -ldflags
+make build                      # static bin/api and bin/ingest (-tags nomsgpack), version via -ldflags
 make docker-build               # experiment-go:<VERSION> and :latest
 make docker-run | docker-run-net
 ```
@@ -188,7 +192,7 @@ make aws-teardown-all
 - Business rules go in the service, SQL in the repository, HTTP mapping in the handler.
   Do not put validation that belongs to the domain into handlers or SQL.
 - New ingest document format: add one file to `internal/consumption/xmlfmt` implementing
-  `consumption.Parser` with a `Register` method, and register it in `cmd/api/main.go`.
+  `consumption.Parser` with a `Register` method, and register it in `cmd/ingest/main.go`.
   Nothing else should need to change — the registry dispatches on root element plus
   namespace. Normalise onto `consumption.Reading`; do not widen it for a single format.
   Readings carry two dimensions: `Direction` (consumption/production) and `Measure`
@@ -221,14 +225,15 @@ make aws-teardown-all
   (all `aws-*` targets except `aws-config` and `aws-tf-plan` create or destroy billable resources).
 - Apple Silicon: always use `make image-push` (buildx amd64) for cloud images. A plain
   `docker build` produces arm64 images that crash on GKE and Cloud Run with `exec format error`.
-- Terraform changes go into the module that owns the resource; the roots only wire modules. Keep the variable and output names identical in gcp/ and aws/ (parity check: `diff <(grep '^variable' deploy/terraform/gcp/variables.tf | sort) <(grep '^variable' deploy/terraform/aws/variables.tf | sort)` should list only `project_id`, `zone`, `registry_repo` and `vpc_cidr`).
+- Terraform changes go into the module that owns the resource; the roots only wire modules. Keep the variable and output names identical in gcp/ and aws/ (parity check: `diff <(grep '^variable' deploy/terraform/gcp/variables.tf | sort) <(grep '^variable' deploy/terraform/aws/variables.tf | sort)` should list only `create_ingest`, `ingest_create_topic`, `ingest_topic`, `ingest_topic_project`, `project_id`, `registry_repo` and `zone` (GCP) vs `vpc_cidr` (AWS)).
 - Never write a password into a tfvars file. Toggle files hold only `create_db`, `image`, `create_k8s`.
 
 ### Testing requirements
 
-- `go test ./...` and `make check` must pass. As of 2026-09-13 all four test packages pass
-  (`config`, `httpapi`, `migrator`, `task`). `cmd/api`, `database`, `logger` and
-  `migrations` have no tests.
+- `go test ./...` and `make check` must pass. As of 2026-09-13 all nine test packages pass
+  (`config`, `httpapi`, `migrator`, `task`, `consumption`, `consumption/bqsink`,
+  `consumption/pull`, `consumption/quarantine`, `consumption/xmlfmt`). `cmd/api`, `cmd/ingest`,
+  `database`, `logger` and `migrations` have no tests.
 - Tests need no database. Handlers are tested against a `stubService`, the service
   against a `stubRepo`. Both stubs fail the test on any method the test did not configure,
   so a request that should be rejected early cannot pass by accident. Keep that property.
@@ -273,7 +278,8 @@ make aws-teardown-all
 
 `cmd/api` → `internal/config`, `internal/logger`, `internal/database`, `internal/migrator`,
 `internal/task`, `internal/httpapi`. `internal/httpapi` depends on `internal/task` and
-`internal/config`. `internal/migrator` depends on `migrations`. Nothing imports `cmd/api`.
+`internal/config`. `internal/migrator` depends on `migrations`. `cmd/ingest` → `internal/config`, `internal/logger`, `internal/consumption` (+ `bqsink`, `pull`,
+`quarantine`, `xmlfmt`), `internal/httpapi`. Nothing imports `cmd/api` or `cmd/ingest`.
 
 ### External
 

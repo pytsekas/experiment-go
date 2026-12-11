@@ -9,9 +9,9 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db?sslmode=disable")
 
-	cfg, err := Load()
+	cfg, err := Load(RoleAPI)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("Load(RoleAPI) error = %v", err)
 	}
 
 	if cfg.HTTP.Addr() != "0.0.0.0:8080" {
@@ -31,9 +31,9 @@ func TestLoadComposesDSNFromPostgresVars(t *testing.T) {
 	t.Setenv("POSTGRES_PASSWORD", "secret")
 	t.Setenv("POSTGRES_DB", "experiment")
 
-	cfg, err := Load()
+	cfg, err := Load(RoleAPI)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("Load(RoleAPI) error = %v", err)
 	}
 
 	want := "postgres://app:secret@db:5432/experiment?sslmode=disable"
@@ -85,9 +85,9 @@ func TestLoadValidationErrors(t *testing.T) {
 				t.Setenv(k, v)
 			}
 
-			_, err := Load()
+			_, err := Load(RoleAPI)
 			if err == nil {
-				t.Fatalf("Load() error = nil, want error containing %q", tc.wantErr)
+				t.Fatalf("Load(RoleAPI) error = nil, want error containing %q", tc.wantErr)
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("error = %v, want it to mention %q", err, tc.wantErr)
@@ -96,53 +96,55 @@ func TestLoadValidationErrors(t *testing.T) {
 	}
 }
 
-func TestLoadIngestDefaultsOff(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Ingest.Enabled {
-		t.Error("ingest must be off unless enabled explicitly")
-	}
-	if cfg.Ingest.BatchRows != 5000 {
-		t.Errorf("BatchRows: got %d, want 5000", cfg.Ingest.BatchRows)
-	}
-}
-
-func TestLoadIngestRequiresItsSettings(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
-	t.Setenv("ENABLE_INGEST_ENDPOINT", "true")
-
-	if _, err := Load(); err == nil {
-		t.Fatal("expected an error when the ingest endpoint is on but unconfigured")
-	}
-}
-
-func TestLoadIngestMakesDatabaseOptional(t *testing.T) {
-	// Clear both ways a DSN can be composed: the direct DATABASE_URL and the
-	// POSTGRES_HOST path. This guard prevents inheriting the developer's own
-	// database configuration from leaking into the test.
+// clearDatabase removes every way a DSN can be composed so the developer's own
+// database configuration cannot leak into a test.
+func clearDatabase(t *testing.T) {
+	t.Helper()
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("POSTGRES_HOST", "")
+}
 
-	// Invert the test: set a non-empty DATABASE_URL first, then prove the
-	// guard clears it. If t.Setenv("DATABASE_URL", "") below did not work,
-	// the DSN would be non-empty and the test would fail, proving the guard is
-	// sound rather than assuming it.
-	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
-	t.Setenv("DATABASE_URL", "")
-
-	t.Setenv("ENABLE_INGEST_ENDPOINT", "true")
-	t.Setenv("PUBSUB_AUDIENCE", "https://ingest.example")
-	t.Setenv("PUBSUB_PUSH_SERVICE_ACCOUNT", "push@example.iam.gserviceaccount.com")
+func setIngestEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("PUBSUB_SUBSCRIPTION", "consumption-pull")
 	t.Setenv("BQ_DATASET", "energy")
 	t.Setenv("QUARANTINE_BUCKET", "experiment-go-quarantine")
+	t.Setenv("BQ_TABLE", "")
+	t.Setenv("INGEST_BATCH_ROWS", "")
+	t.Setenv("INGEST_MAX_OUTSTANDING", "")
+}
 
-	cfg, err := Load()
+func TestLoadAPIRequiresDatabase(t *testing.T) {
+	clearDatabase(t)
+
+	_, err := Load(RoleAPI)
+	if err == nil {
+		t.Fatal("expected the API role to fail fast without a database")
+	}
+	if !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Errorf("error = %v, want it to mention DATABASE_URL", err)
+	}
+}
+
+func TestLoadAPIIgnoresIngestSettings(t *testing.T) {
+	clearDatabase(t)
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("PUBSUB_SUBSCRIPTION", "")
+	t.Setenv("BQ_DATASET", "")
+	t.Setenv("QUARANTINE_BUCKET", "")
+
+	if _, err := Load(RoleAPI); err != nil {
+		t.Fatalf("Load(RoleAPI): %v", err)
+	}
+}
+
+func TestLoadIngestWithoutDatabase(t *testing.T) {
+	clearDatabase(t)
+	setIngestEnv(t)
+
+	cfg, err := Load(RoleIngest)
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("Load(RoleIngest): %v", err)
 	}
 	if cfg.DB.DSN != "" {
 		t.Errorf("DSN: got %q, want empty", cfg.DB.DSN)
@@ -150,13 +152,46 @@ func TestLoadIngestMakesDatabaseOptional(t *testing.T) {
 	if cfg.Ingest.BQTable != "readings" {
 		t.Errorf("BQTable: got %q, want readings", cfg.Ingest.BQTable)
 	}
+	if cfg.Ingest.BatchRows != 5000 {
+		t.Errorf("BatchRows: got %d, want 5000", cfg.Ingest.BatchRows)
+	}
+	if cfg.Ingest.MaxOutstanding != 1 {
+		t.Errorf("MaxOutstanding: got %d, want 1", cfg.Ingest.MaxOutstanding)
+	}
 }
 
-func TestLoadDatabaseStillRequiredWithoutIngest(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("POSTGRES_HOST", "")
+func TestLoadIngestRequiresItsSettings(t *testing.T) {
+	for _, key := range []string{"PUBSUB_SUBSCRIPTION", "BQ_DATASET", "QUARANTINE_BUCKET"} {
+		t.Run(key, func(t *testing.T) {
+			clearDatabase(t)
+			setIngestEnv(t)
+			t.Setenv(key, "")
 
-	if _, err := Load(); err == nil {
-		t.Fatal("expected the API service to still fail fast without a database")
+			_, err := Load(RoleIngest)
+			if err == nil {
+				t.Fatalf("Load(RoleIngest) error = nil, want error naming %s", key)
+			}
+			if !strings.Contains(err.Error(), key) {
+				t.Errorf("error = %v, want it to mention %s", err, key)
+			}
+		})
+	}
+}
+
+func TestLoadIngestRejectsNonPositive(t *testing.T) {
+	for _, key := range []string{"INGEST_BATCH_ROWS", "INGEST_MAX_OUTSTANDING"} {
+		t.Run(key, func(t *testing.T) {
+			clearDatabase(t)
+			setIngestEnv(t)
+			t.Setenv(key, "0")
+
+			_, err := Load(RoleIngest)
+			if err == nil {
+				t.Fatalf("Load(RoleIngest) error = nil, want error naming %s", key)
+			}
+			if !strings.Contains(err.Error(), key) {
+				t.Errorf("error = %v, want it to mention %s", err, key)
+			}
+		})
 	}
 }
