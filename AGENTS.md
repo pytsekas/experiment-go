@@ -221,11 +221,11 @@ make aws-teardown-all
   `TOKEN` and similar. Read env var names from `config.go` or `README.md` instead of
   catting env files.
 - Cloud targets create billable resources and teardown is destructive. Confirm with the
-  user before running any `make sql-*`, `gke-*`, `run-deploy`, `k8s-*`, `teardown-*` or `aws-*`
+  user before running any `make sql-*`, `gke-*`, `k3s-*` (incl. `k3s-teardown`), `ingest-deploy`, `ingest-destroy`, `run-deploy`, `k8s-*`, `teardown-*` or `aws-*`
   (all `aws-*` targets except `aws-config` and `aws-tf-plan` create or destroy billable resources).
 - Apple Silicon: always use `make image-push` (buildx amd64) for cloud images. A plain
   `docker build` produces arm64 images that crash on GKE and Cloud Run with `exec format error`.
-- Terraform changes go into the module that owns the resource; the roots only wire modules. Keep the variable and output names identical in gcp/ and aws/ (parity check: `diff <(grep '^variable' deploy/terraform/gcp/variables.tf | sort) <(grep '^variable' deploy/terraform/aws/variables.tf | sort)` should list only `create_ingest`, `create_k3s`, `create_k3s_data`, `ingest_create_topic`, `ingest_topic`, `ingest_topic_project`, `k3s_data_disk_gb`, `k3s_machine_type`, `k3s_spot`, `k3s_version`, `project_id`, `registry_repo` and `zone` (GCP) vs `vpc_cidr` (AWS)).
+- Terraform changes go into the module that owns the resource; the roots only wire modules. Keep the variable and output names identical in gcp/ and aws/ (parity check: `diff <(grep '^variable' deploy/terraform/gcp/variables.tf | sort) <(grep '^variable' deploy/terraform/aws/variables.tf | sort)` should list only `create_ingest`, `create_k3s`, `create_k3s_data`, `ingest_allow_destroy`, `ingest_create_topic`, `ingest_topic`, `ingest_topic_project`, `k3s_data_disk_gb`, `k3s_machine_type`, `k3s_spot`, `k3s_version`, `project_id`, `registry_repo` and `zone` (GCP) vs `vpc_cidr` (AWS)).
 - Never write a password into a tfvars file. Toggle files hold only `create_db`, `image`, `create_k8s`.
 
 ### Testing requirements

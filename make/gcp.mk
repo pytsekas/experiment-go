@@ -155,6 +155,62 @@ k3s-data-destroy: ## Terraform: delete the k3s data disk and DB credential (irre
 	rm -f $(TF_DIR)/k3s-data.auto.tfvars
 	$(TF_APPLY)
 
+## Internal steps shared by k3s-teardown and the single-layer targets. They carry
+## no confirmation of their own, so they are underscore-prefixed (hidden from
+## `make help`) and only the public targets that ask first may call them.
+## _ingest-remove applies twice: the first apply flips the table's deletion
+## protection, the dataset's delete-contents flag and the bucket's force_destroy
+## while ingest is still on; the second, with the toggle file gone, destroys it.
+.PHONY: _k3s-vm-remove _ingest-remove _k3s-data-remove
+_k3s-vm-remove:
+	rm -f $(TF_DIR)/k3s.auto.tfvars
+	$(TF_APPLY)
+
+_ingest-remove:
+	$(TF_APPLY) -var=ingest_allow_destroy=true
+	rm -f $(TF_DIR)/ingest.auto.tfvars
+	$(TF_APPLY) -var=ingest_allow_destroy=true
+
+_k3s-data-remove:
+	rm -f $(TF_DIR)/k3s-data.auto.tfvars
+	$(TF_APPLY)
+
+.PHONY: k3s-teardown
+k3s-teardown: ## Delete EVERYTHING this deploy created: VM, data disk, DB credential, ingest layer (irreversible; one DELETE prompt)
+	@printf '%s\n' \
+		'This permanently destroys, in order:' \
+		'  1. the k3s VM, network, static IP and firewall' \
+		'  2. the ingest layer: Pub/Sub subscription + DLQ, BigQuery dataset (ALL readings),' \
+		'     quarantine bucket (ALL quarantined payloads), ingest service account' \
+		'  3. the k3s data layer: the Postgres data disk (ALL DB data), the DB credential,' \
+		'     the VM service account' \
+		'Neither the data nor the credential can be recovered afterwards.'
+	@printf 'Type DELETE to continue: '; \
+	read -r answer </dev/tty; \
+	test "$$answer" = "DELETE" || { echo "aborted"; exit 1; }
+	$(MAKE) _k3s-vm-remove
+	$(MAKE) _ingest-remove
+	$(MAKE) _k3s-data-remove
+	rm -f $(K3S_KUBECONFIG)
+	@echo
+	@echo "Torn down: k3s VM + network, ingest layer, k3s data layer. Removed $(K3S_KUBECONFIG)."
+	@echo "Still around (not managed by this target):"
+	@echo "  - Flux deploy key on GitHub:"
+	@echo "      gh repo deploy-key list -R pytsekas/experiment-go"
+	@echo "      gh repo deploy-key delete <id> -R pytsekas/experiment-go"
+	@echo "  - GHCR images: left on purpose (delete them on github.com if unwanted)"
+	@echo "  - Base layer (APIs + Artifact Registry): full wipe with"
+	@echo "      $(TF) destroy $(TF_VARS)"
+	@echo "  - a running 'make k3s-tunnel' process: stop it with Ctrl-C in its terminal"
+	@echo "Verify nothing is billing:"
+	@echo "  gcloud compute instances list --project $(PROJECT_ID)"
+	@echo "  gcloud compute disks list --project $(PROJECT_ID)"
+	@echo "  gcloud compute addresses list --project $(PROJECT_ID)"
+	@echo "  gcloud pubsub subscriptions list --project $(PROJECT_ID)"
+	@echo "  bq ls --project_id $(PROJECT_ID)"
+	@echo "  gcloud storage buckets list --project $(PROJECT_ID)"
+	@echo "  gcloud secrets list --project $(PROJECT_ID)"
+
 .PHONY: k3s-replace
 k3s-replace: ## Terraform: recreate the k3s VM in place (data disk and IP stay)
 	$(TF) apply -input=false -auto-approve $(TF_VARS) \
@@ -218,29 +274,34 @@ teardown-sql: ## Terraform: delete the Cloud SQL instance (irreversible; teardow
 .PHONY: teardown-all
 teardown-all: ## Delete everything billable on GCP (one terraform apply)
 	-$(MAKE) k8s-delete CLOUD=gcp
-	rm -f $(TF_DIR)/serverless.auto.tfvars $(TF_DIR)/k8s.auto.tfvars $(TF_DIR)/db.auto.tfvars
+	rm -f $(TF_DIR)/serverless.auto.tfvars $(TF_DIR)/k8s.auto.tfvars $(TF_DIR)/db.auto.tfvars $(TF_DIR)/k3s.auto.tfvars
 	$(TF_APPLY)
 	@echo "left in place: APIs + Artifact Registry images (a few cents/month)"
 	@echo "  full wipe including the repo: $(TF) destroy $(TF_VARS)"
-	@echo "  ingest (if deployed) is gated on create_ingest alone, so teardown-all leaves it:"
-	@echo "  topic, subscription, DLQ, BigQuery dataset, quarantine bucket and service"
-	@echo "  account stay until you remove ingest.auto.tfvars and apply — see deploy/README.md's Ingest phase"
+	@echo "also left: the k3s data disk + DB credential and the ingest layer (the k3s VM is gone)."
+	@echo "  remove them with make k3s-teardown (everything), or make k3s-data-destroy / make ingest-destroy"
 
 ## ---------------------------------------------------------------- ingest
-# Unlike create_db/create_k8s, this layer has no teardown-* target of its own,
-# and teardown-all does not reach it: everything here (the topic when
-# ingest_create_topic is true, the pull subscription, the dead-letter topic
-# and subscription, the BigQuery dataset/table/view, the quarantine bucket and
-# the ingest service account) is gated on create_ingest alone, and teardown-all
-# only removes the serverless, k8s and db toggle files. The table also ships
-# with deletion_protection = true. Nothing here costs enough to bother, but see
-# deploy/README.md's Ingest phase for how to remove it. The ingest worker itself
-# runs in k3s and pulls from the subscription; it is not a Terraform resource.
+# Everything here (the topic when ingest_create_topic is true, the pull
+# subscription, the dead-letter topic and subscription, the BigQuery
+# dataset/table/view, the quarantine bucket and the ingest service account) is
+# gated on create_ingest alone, so teardown-all does not reach it. The table
+# ships with deletion_protection and the bucket with force_destroy = false;
+# ingest-destroy lifts both through ingest_allow_destroy before destroying.
+# The ingest worker itself runs in k3s and pulls from the subscription; it is
+# not a Terraform resource.
 
 .PHONY: ingest-deploy
 ingest-deploy: ## Terraform: Pub/Sub pull subscription, BigQuery dataset, quarantine bucket, ingest service account
 	@echo 'create_ingest = true' > $(TF_DIR)/ingest.auto.tfvars
 	$(TF_APPLY)
+
+.PHONY: ingest-destroy
+ingest-destroy: ## Terraform: delete the ingest layer incl. ALL BigQuery readings and quarantined payloads (irreversible)
+	@printf 'Type DELETE to destroy the ingest layer, ALL BigQuery readings and quarantined payloads: '; \
+	read -r answer </dev/tty; \
+	test "$$answer" = "DELETE" || { echo "aborted"; exit 1; }
+	$(MAKE) _ingest-remove
 
 .PHONY: ingest-publish
 ingest-publish: ## Publish a document: make ingest-publish file=path/to.xml

@@ -137,6 +137,12 @@ variable "create_ingest" {
   default     = false
 }
 
+variable "ingest_allow_destroy" {
+  description = "Set true only to tear the ingest layer down; deletes BigQuery data and quarantined payloads"
+  type        = bool
+  default     = false
+}
+
 variable "ingest_topic" {
   description = "Topic carrying the consumption documents"
   type        = string

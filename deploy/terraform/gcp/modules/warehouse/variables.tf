@@ -30,3 +30,9 @@ variable "writer_service_account" {
   description = "Service account email allowed to append rows"
   type        = string
 }
+
+variable "allow_destroy" {
+  description = "Lift the table's deletion protection and delete the dataset's contents on destroy"
+  type        = bool
+  default     = false
+}

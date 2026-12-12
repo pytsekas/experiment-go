@@ -334,6 +334,7 @@ ingest binary fails fast at startup otherwise. `BQ_TABLE` defaults to `readings`
 make ingest-deploy                  # Terraform: pull subscription, dataset, quarantine bucket
 make ingest-publish file=doc.xml    # publish one document to the upstream topic
 make ingest-smoke                   # publish the golden file and wait for its rows
+make ingest-destroy                 # delete the ingest layer incl. BigQuery data (asks for DELETE)
 make bq-readings                    # query the deduplicated readings_current view
 ```
 
@@ -368,6 +369,7 @@ k3s on one Compute Engine VM, reached over IAP (`make/gcp.mk`, section `k3s`):
 | `make k3s-create` | Terraform: k3s VM, VPC, static IP, plus the data disk and DB credential |
 | `make k3s-destroy` | Delete the VM and network; the data disk and DB credential stay |
 | `make k3s-data-destroy` | Delete the data disk and DB credential (asks you to type `DELETE`; needs `k3s-destroy` first) |
+| `make k3s-teardown` | Delete everything this deploy created: VM, data disk, DB login, ingest layer (one `DELETE` prompt, irreversible) |
 | `make k3s-replace` | Recreate the VM in place |
 | `make k3s-ip` | Print the static IP |
 | `make k3s-tunnel` | IAP tunnel to the k3s API on `localhost:16443` (keep it running) |
