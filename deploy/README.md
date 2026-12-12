@@ -428,8 +428,9 @@ their own. `make teardown-all` also removes the k3s VM layer (no data loss) but 
 data disk and ingest, and says so (its closing message also lists the rebuild steps).
 
 Running `make ingest-destroy` alone while k3s is up leaves the Flux-managed ingest worker
-crash-looping against the deleted subscription and bucket; run `make k3s-teardown` instead,
-or accept the crash loop until you redeploy ingest.
+crash-looping against the deleted subscription and bucket; run `make k3s-destroy` first and then
+`make ingest-destroy` (that keeps the Postgres data; `make k3s-teardown` would wipe it too), or
+accept the crash loop until you redeploy ingest.
 
 After `make k3s-teardown`, clean up what Terraform does not own:
 
@@ -463,7 +464,7 @@ longer has a cluster behind it).
 
 ```bash
 make teardown-all      # deletes the k8s app, then one terraform apply removes
-                       # Cloud Run, the cluster and the database together
+                       # Cloud Run, the cluster, the database and the k3s VM together
 ```
 
 Then verify nothing is still billing:

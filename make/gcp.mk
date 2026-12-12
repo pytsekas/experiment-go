@@ -184,10 +184,11 @@ k3s-teardown: ## Delete EVERYTHING this deploy created: VM, data disk, DB creden
 	printf 'Type DELETE to continue: '; \
 	read -r answer </dev/tty; \
 	test "$$answer" = "DELETE" || { echo "aborted"; exit 1; }; \
-	$(K3S_VM_REMOVE) \
+	{ $(K3S_VM_REMOVE) \
 	&& $(INGEST_REMOVE) \
 	&& $(K3S_DATA_REMOVE) \
-	&& rm -f $(K3S_KUBECONFIG) && \
+	&& rm -f $(K3S_KUBECONFIG); } \
+	|| { echo "k3s-teardown stopped part-way; fix the error above and rerun make k3s-teardown to resume"; exit 1; }; \
 	echo; \
 	echo "Torn down: k3s VM + network, ingest layer, k3s data layer. Removed $(K3S_KUBECONFIG)."; \
 	echo "Still around (not managed by this target):"; \
