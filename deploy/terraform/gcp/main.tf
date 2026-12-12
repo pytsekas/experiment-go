@@ -97,7 +97,7 @@ resource "google_storage_bucket" "quarantine" {
   count                       = var.create_ingest ? 1 : 0
   name                        = "${var.project_id}-${var.name}-quarantine"
   location                    = var.region
-  force_destroy               = false
+  force_destroy               = var.ingest_allow_destroy
   uniform_bucket_level_access = true
 
   # A persistent upstream defect must not accumulate cost forever.
@@ -126,6 +126,7 @@ module "warehouse" {
   region                 = var.region
   name                   = var.name
   writer_service_account = google_service_account.ingest[0].email
+  allow_destroy          = var.ingest_allow_destroy
 
   depends_on = [module.registry]
 }

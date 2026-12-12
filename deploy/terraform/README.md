@@ -36,7 +36,7 @@ Variables identical on both roots:
 | `serverless_min_instances` / `_max_instances` | `0` or `1` / `5` | Fargate cannot scale to zero |
 | `serverless_cpu` / `serverless_memory` | `"1"`,`"512Mi"` or `"256"`,`"512"` | Platform-native units |
 
-GCP only: `project_id` (required), `zone`, `registry_repo`, `create_ingest`, `ingest_create_topic`,
+GCP only: `project_id` (required), `zone`, `registry_repo`, `create_ingest`, `ingest_allow_destroy`, `ingest_create_topic`,
 `ingest_topic`, `ingest_topic_project`, `create_k3s_data`, `create_k3s`, `k3s_machine_type`,
 `k3s_spot`, `k3s_version`, `k3s_data_disk_gb`. AWS only: `vpc_cidr`.
 

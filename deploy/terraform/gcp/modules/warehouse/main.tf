@@ -3,6 +3,8 @@ resource "google_bigquery_dataset" "readings" {
   location    = var.region
   description = "Energy consumption interval readings ingested from Pub/Sub"
 
+  delete_contents_on_destroy = var.allow_destroy
+
   labels = {
     app = var.name
   }
@@ -13,7 +15,7 @@ resource "google_bigquery_dataset" "readings" {
 resource "google_bigquery_table" "readings" {
   dataset_id          = google_bigquery_dataset.readings.dataset_id
   table_id            = var.table_id
-  deletion_protection = true
+  deletion_protection = !var.allow_destroy
 
   time_partitioning {
     type  = "DAY"

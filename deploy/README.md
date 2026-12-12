@@ -56,8 +56,9 @@ gcloud billing budgets create --billing-account=YOUR_BILLING_ID \
 ```
 
 **When you stop for the day: `make teardown-all`.** It deletes the app, Cloud Run
-service, cluster and database. Everything here is rebuildable from this repo in ~15
-minutes, so treat the cloud side as disposable.
+service, cluster and database, and the k3s VM (its data disk and ingest stay). Everything
+here is rebuildable from this repo in ~15 minutes, so treat the cloud side as disposable;
+to bring the k3s VM back see "Rebuild after `make k3s-destroy`" under Teardown.
 
 ## Phase 0 — prerequisites
 
@@ -233,18 +234,18 @@ in this schema is `REQUIRED`, so Terraform's `tables.patch` is rejected. Either 
 column as `NULLABLE` and rely on the Go-side `Reading.Validate` to keep it populated, or
 recreate the table: set `deletion_protection = false`, export, apply, reload.
 
-**`make teardown-all` does not touch the ingest path.** It removes the serverless, k8s
-and db toggle files; everything ingest-related (the topic when `ingest_create_topic` is
+**`make teardown-all` does not touch the ingest path.** It removes the serverless, k8s,
+db and k3s VM toggle files; everything ingest-related (the topic when `ingest_create_topic` is
 `true`, the pull subscription, the dead-letter topic and its subscription, the BigQuery
 dataset, the `readings` table (which also ships with `deletion_protection = true`) and the
 `readings_current` view, the quarantine bucket, and the service account) is gated on
-`create_ingest` alone, so it stays until you remove it. None of that is worth chasing
-down: the storage is cents per million rows, the bucket already has a 90-day lifecycle
-rule, and service accounts are free. Removing it anyway means `rm
-deploy/terraform/gcp/ingest.auto.tfvars`, then either turning `deletion_protection` off in
-`terraform/gcp/modules/warehouse/main.tf` before applying, or `terraform state rm` the
-resources you want out of future plans. Re-running `make ingest-deploy` afterwards
-recreates the subscription and topic from scratch.
+`create_ingest` alone, so it stays until you remove it. The storage is cents per million
+rows and the bucket has a 90-day lifecycle rule, so there is no hurry. To remove it, run
+`make ingest-destroy`: it asks you to type `DELETE`, applies with
+`ingest_allow_destroy=true` (which lifts the table's `deletion_protection`, sets the
+dataset's delete-contents flag and the bucket's `force_destroy`), removes
+`ingest.auto.tfvars` and applies again. All BigQuery rows and quarantined payloads are
+lost. Re-running `make ingest-deploy` afterwards recreates the layer empty.
 
 ## Phase 5 — GKE
 
@@ -411,9 +412,59 @@ make aws-teardown-all                          # one apply removes ECS, EKS and 
 
 ## Teardown
 
+### k3s and ingest
+
+Three levels, from least to most destructive. All commands run from the repo root.
+
+| Level | Command | Deletes | Keeps | Irreversible? | Still billing afterwards |
+| --- | --- | --- | --- | --- | --- |
+| Stop the VM bill | `make k3s-destroy` | k3s VM, VPC and subnet, static IP, firewall rules | Postgres data disk, DB login in Secret Manager, VM service account, ingest layer | VM state only; the disk survives | Small: the data disk, the Secret Manager entry and ingest storage |
+| Remove ingest | `make ingest-destroy` | Pub/Sub subscription and DLQ, BigQuery dataset (all readings), quarantine bucket (all payloads), the upstream topic when `ingest_create_topic` created it, ingest service account | Everything k3s | Yes: readings and quarantined payloads are gone | Whatever the other layers still hold |
+| Remove everything from this deploy | `make k3s-teardown` | VM layer, then ingest layer, then the data layer (disk, DB login, VM service account), and `~/.kube/k3s-experiment-go.yaml` | Base layer (APIs, Artifact Registry), GHCR images, the Flux deploy key | Yes: Postgres data, DB login, readings, quarantined payloads | Only the base layer (small) |
+
+`make k3s-teardown` asks for `DELETE` once, up front, and then runs the three removals in
+that order without prompting again. `make ingest-destroy` and `make k3s-data-destroy` ask on
+their own. `make teardown-all` also removes the k3s VM layer (no data loss) but leaves the
+data disk and ingest, and says so (its closing message also lists the rebuild steps).
+
+Running `make ingest-destroy` alone while k3s is up leaves the Flux-managed ingest worker
+crash-looping against the deleted subscription and bucket; run `make k3s-destroy` first and then
+`make ingest-destroy` (that keeps the Postgres data; `make k3s-teardown` would wipe it too), or
+accept the crash loop until you redeploy ingest.
+
+After `make k3s-teardown`, clean up what Terraform does not own:
+
+```bash
+gh repo deploy-key list -R pytsekas/experiment-go
+gh repo deploy-key delete <id> -R pytsekas/experiment-go   # the Flux deploy key
+```
+
+GHCR images are left on purpose. A running `make k3s-tunnel` stops with Ctrl-C. For a full
+wipe including the base layer, run `terraform destroy` in `deploy/terraform/gcp` (see the
+end of this section).
+
+Verify nothing is still billing:
+
+```bash
+gcloud compute instances list --project mikroteenus
+gcloud compute disks list --project mikroteenus
+gcloud compute addresses list --project mikroteenus
+gcloud pubsub subscriptions list --project mikroteenus
+bq ls --project_id mikroteenus
+gcloud storage buckets list --project mikroteenus
+gcloud secrets list --project mikroteenus
+```
+
+**Rebuild after `make k3s-destroy`** (the disk and DB login are reused, so the data is
+intact): `make k3s-create`, then `make k3s-kubeconfig`, `make k3s-tunnel` (keep it open)
+and `make k3s-flux-bootstrap`. Delete the stale deploy key first (commands above; it no
+longer has a cluster behind it).
+
+### Cloud Run, GKE and Cloud SQL
+
 ```bash
 make teardown-all      # deletes the k8s app, then one terraform apply removes
-                       # Cloud Run, the cluster and the database together
+                       # Cloud Run, the cluster, the database and the k3s VM together
 ```
 
 Then verify nothing is still billing:
