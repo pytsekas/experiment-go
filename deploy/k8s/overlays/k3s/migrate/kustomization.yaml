@@ -59,4 +59,4 @@ patches:
 images:
   - name: IMAGE_PLACEHOLDER
     newName: ghcr.io/pytsekas/experiment-go # {"$imagepolicy": "flux-system:api:name"}
-    newTag: main-1-0291e2e # {"$imagepolicy": "flux-system:api:tag"}
+    newTag: main-2-c889e63 # {"$imagepolicy": "flux-system:api:tag"}
