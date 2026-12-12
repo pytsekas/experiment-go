@@ -52,4 +52,4 @@ images:
     newTag: main-2-c889e63 # {"$imagepolicy": "flux-system:api:tag"}
   - name: ghcr.io/pytsekas/experiment-go-ingest
     newName: ghcr.io/pytsekas/experiment-go-ingest # {"$imagepolicy": "flux-system:ingest:name"}
-    newTag: main-2-c889e63 # {"$imagepolicy": "flux-system:ingest:tag"}
+    newTag: main-3-bb3209f # {"$imagepolicy": "flux-system:ingest:tag"}
