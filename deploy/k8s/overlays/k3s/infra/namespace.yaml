@@ -1,0 +1,11 @@
+# Sole owner of the namespace (apps and migrate delete it from their render).
+# prune is disabled so dropping this Kustomization can never delete the namespace,
+# the out-of-git DB login object experiment-go-db or the PVC.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: experiment-go
+  labels:
+    app.kubernetes.io/name: experiment-go
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

@@ -361,6 +361,20 @@ make loadtest-stress BASE_URL=$(make -s k8s-url)   # watch the HPA react
 make teardown-all                  # stop paying for all of it    (AWS: make aws-teardown-all)
 ```
 
+k3s on one Compute Engine VM, reached over IAP (`make/gcp.mk`, section `k3s`):
+
+| Target | What it does |
+| --- | --- |
+| `make k3s-create` | Terraform: k3s VM, VPC, static IP, plus the data disk and DB credential |
+| `make k3s-destroy` | Delete the VM and network; the data disk and DB credential stay |
+| `make k3s-data-destroy` | Delete the data disk and DB credential (asks you to type `DELETE`; needs `k3s-destroy` first) |
+| `make k3s-replace` | Recreate the VM in place |
+| `make k3s-ip` | Print the static IP |
+| `make k3s-tunnel` | IAP tunnel to the k3s API on `localhost:16443` (keep it running) |
+| `make k3s-kubeconfig` | Fetch the kubeconfig to `~/.kube/k3s-experiment-go.yaml` (mode 600) |
+| `make k3s-flux-bootstrap` | Bootstrap Flux from this repo; needs the tunnel open and your GitHub personal access token exported |
+| `make k3s-smoke` | `make smoke` against `http://<static IP>` |
+
 - `deploy/k8s/` — kustomize `base/` (namespace, ServiceAccount, config, migration Job,
   Deployment, Services, HPA, PDB) plus `overlays/gke/` (Cloud SQL Auth Proxy native
   sidecar, GKE load balancer) and `overlays/eks/` (RDS host, TLS, NLB).

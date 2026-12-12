@@ -154,3 +154,41 @@ variable "ingest_topic_project" {
   type        = string
   default     = ""
 }
+
+# ---------------------------------------------------------------- k3s host
+
+variable "create_k3s_data" {
+  description = "Create the k3s data layer: Postgres data disk, its password in Secret Manager and the VM service account. Outlives the VM"
+  type        = bool
+  default     = false
+}
+
+variable "create_k3s" {
+  description = "Create the k3s VM layer: its own VPC, VM, static IP and firewall rules. Needs create_k3s_data"
+  type        = bool
+  default     = false
+}
+
+variable "k3s_machine_type" {
+  description = "Machine type of the k3s VM"
+  type        = string
+  default     = "e2-medium"
+}
+
+variable "k3s_spot" {
+  description = "Run the k3s VM as Spot instead of on-demand"
+  type        = bool
+  default     = false
+}
+
+variable "k3s_version" {
+  description = "Exact k3s release installed on a fresh boot disk (a change applies to the next new VM, not the running one)"
+  type        = string
+  default     = "v1.37.3+k3s1"
+}
+
+variable "k3s_data_disk_gb" {
+  description = "Size of the k3s Postgres data disk in GB. Can only grow: a smaller value replaces the disk and loses the data"
+  type        = number
+  default     = 20
+}

@@ -1,0 +1,30 @@
+# Fences migration Job pods from the GCE metadata server (169.254.169.254), so they cannot
+# use the VM service account's BigQuery/GCS/Pub/Sub roles. Allowed egress:
+# Postgres (same namespace), cluster DNS, and the rest of the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: experiment-go-migrate-egress
+  namespace: experiment-go
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: experiment-go
+      app.kubernetes.io/component: migrate
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ["169.254.169.254/32"]

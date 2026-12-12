@@ -37,7 +37,13 @@ Variables identical on both roots:
 | `serverless_cpu` / `serverless_memory` | `"1"`,`"512Mi"` or `"256"`,`"512"` | Platform-native units |
 
 GCP only: `project_id` (required), `zone`, `registry_repo`, `create_ingest`, `ingest_create_topic`,
-`ingest_topic`, `ingest_topic_project`. AWS only: `vpc_cidr`.
+`ingest_topic`, `ingest_topic_project`, `create_k3s_data`, `create_k3s`, `k3s_machine_type`,
+`k3s_spot`, `k3s_version`, `k3s_data_disk_gb`. AWS only: `vpc_cidr`.
+
+GCP only, the `k3s` module (a k3s host on one Compute Engine VM): `create_k3s_data` creates the
+Postgres data disk, its password in Secret Manager and the VM's service account; `create_k3s`
+adds the VM, static IP and firewall and requires `create_k3s_data`, so the VM can be replaced or
+destroyed while the data and password stay.
 
 Outputs identical on both roots: `image_base`, `db_host` (Cloud SQL connection name or
 RDS endpoint), `db_password_secret` (Secret Manager id or Secrets Manager ARN),

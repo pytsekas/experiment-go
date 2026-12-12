@@ -1,0 +1,75 @@
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: api
+  namespace: flux-system
+spec:
+  image: ghcr.io/pytsekas/experiment-go
+  interval: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: ingest
+  namespace: flux-system
+spec:
+  image: ghcr.io/pytsekas/experiment-go-ingest
+  interval: 1m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: api
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: api
+  filterTags:
+    pattern: '^main-(?P<n>[0-9]+)-[0-9a-f]+$'
+    extract: '$n'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: ingest
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: ingest
+  filterTags:
+    pattern: '^main-(?P<n>[0-9]+)-[0-9a-f]+$'
+    extract: '$n'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: flux-system
+  namespace: flux-system
+spec:
+  interval: 5m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@users.noreply.github.com
+      messageTemplate: |
+        chore(images): update container images [skip ci]
+
+        {{ .Changed.Summary }}
+    push:
+      branch: main
+  update:
+    path: ./deploy/k8s/overlays
+    strategy: Setters

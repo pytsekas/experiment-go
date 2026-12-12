@@ -9,6 +9,7 @@ locals {
     "cloudbuild.googleapis.com",
     "secretmanager.googleapis.com",
     "iam.googleapis.com",
+    "iap.googleapis.com", # IAP TCP forwarding: SSH and kubectl to the k3s VM
   ]
 }
 

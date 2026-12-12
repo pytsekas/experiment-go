@@ -121,6 +121,83 @@ gke-create: ## Terraform: cheap zonal GKE cluster with spot nodes + Workload Ide
 gke-creds: ## Fetch kubectl credentials for the cluster
 	gcloud container clusters get-credentials $(GKE_CLUSTER) --zone=$(ZONE) --project=$(PROJECT_ID)
 
+## ---- k3s
+## One Compute Engine VM running k3s, reached over IAP. Two Terraform layers:
+## create_k3s_data (data disk, VM service account, DB credential in Secret Manager)
+## survives k3s-destroy; create_k3s (VPC, static IP, VM, firewall) does not.
+## VM name, IP and zone come from terraform output, resolved lazily so make -n
+## and unrelated targets never call terraform.
+
+K3S_VM         = $(shell $(TF) output -raw k3s_vm 2>/dev/null)
+K3S_IP         = $(shell $(TF) output -raw k3s_ip 2>/dev/null)
+K3S_ZONE       = $(shell $(TF) output -raw k3s_zone 2>/dev/null)
+K3S_KUBECONFIG = $(HOME)/.kube/k3s-experiment-go.yaml
+K3S_LOCAL_PORT = 16443
+
+.PHONY: k3s-create
+k3s-create: ## Terraform: k3s VM + data disk (data layer is kept by k3s-destroy)
+	@echo 'create_k3s_data = true' > $(TF_DIR)/k3s-data.auto.tfvars
+	@echo 'create_k3s = true' > $(TF_DIR)/k3s.auto.tfvars
+	$(TF_APPLY)
+
+.PHONY: k3s-destroy
+k3s-destroy: ## Terraform: delete the k3s VM, network and IP; keep the data disk and DB credential
+	rm -f $(TF_DIR)/k3s.auto.tfvars
+	$(TF_APPLY)
+	@echo "k3s VM removed; data disk and password kept (k3s-data-destroy removes them)"
+
+.PHONY: k3s-data-destroy
+k3s-data-destroy: ## Terraform: delete the k3s data disk and DB credential (irreversible; k3s-destroy first)
+	@test ! -f $(TF_DIR)/k3s.auto.tfvars || { echo "k3s.auto.tfvars exists: run make k3s-destroy first"; exit 1; }
+	@printf 'Type DELETE to destroy the k3s data disk and password: '; \
+	read -r answer </dev/tty; \
+	test "$$answer" = "DELETE" || { echo "aborted"; exit 1; }
+	rm -f $(TF_DIR)/k3s-data.auto.tfvars
+	$(TF_APPLY)
+
+.PHONY: k3s-replace
+k3s-replace: ## Terraform: recreate the k3s VM in place (data disk and IP stay)
+	$(TF) apply -input=false -auto-approve $(TF_VARS) \
+		-replace='module.k3s[0].google_compute_instance.this[0]'
+
+.PHONY: k3s-ip
+k3s-ip: ## Print the k3s static IP
+	@$(TF) output -raw k3s_ip
+
+.PHONY: k3s-tunnel
+k3s-tunnel: ## Open the IAP tunnel to the k3s API on localhost:16443 (keep running)
+	gcloud compute start-iap-tunnel $(K3S_VM) 6443 --local-host-port=localhost:$(K3S_LOCAL_PORT) \
+		--zone $(K3S_ZONE) --project $(PROJECT_ID)
+
+.PHONY: k3s-kubeconfig
+# The file is a cluster-admin credential: written with umask 077, never printed.
+k3s-kubeconfig: ## Fetch the k3s kubeconfig over IAP SSH into ~/.kube/k3s-experiment-go.yaml
+	@set -euo pipefail; \
+	umask 077; \
+	mkdir -p $(dir $(K3S_KUBECONFIG)); \
+	gcloud compute ssh $(K3S_VM) --zone $(K3S_ZONE) --project $(PROJECT_ID) --tunnel-through-iap \
+		--command 'sudo cat /etc/rancher/k3s/k3s.yaml' \
+		| sed 's|server: https://.*|server: https://127.0.0.1:$(K3S_LOCAL_PORT)|' > $(K3S_KUBECONFIG).tmp; \
+	mv $(K3S_KUBECONFIG).tmp $(K3S_KUBECONFIG); \
+	echo "wrote $(K3S_KUBECONFIG)"; \
+	echo "export KUBECONFIG=$(K3S_KUBECONFIG)"
+
+.PHONY: k3s-flux-bootstrap
+# Export your GitHub personal access token in the variable flux expects before
+# running; flux reads it itself and this recipe never touches it. The tunnel
+# (make k3s-tunnel) must be open in another terminal. --read-write-key makes the
+# deploy key writable, which image automation needs to push tag bumps to main.
+k3s-flux-bootstrap: ## Bootstrap Flux onto k3s from this repo (needs k3s-tunnel and a GitHub PAT exported)
+	flux bootstrap github --kubeconfig $(K3S_KUBECONFIG) \
+		--owner=pytsekas --repository=experiment-go --branch=main \
+		--path=deploy/flux/clusters/k3s --personal --read-write-key \
+		--components-extra=image-reflector-controller,image-automation-controller
+
+.PHONY: k3s-smoke
+# Runs the smoke target's recipe; the target-specific BASE_URL propagates to it.
+k3s-smoke: BASE_URL = http://$(K3S_IP)
+k3s-smoke: smoke ## Smoke test the API on the k3s host (curl against its static IP)
+
 ## --------------------------------------------------------------------- cleanup
 
 .PHONY: teardown-run
