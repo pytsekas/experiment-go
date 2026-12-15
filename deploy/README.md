@@ -175,7 +175,8 @@ the connection pool warming up.
 
 ## Phase 4 — Ingest: Pub/Sub to BigQuery
 
-Ingest runs in k3s and pulls; see the k3s phase. Terraform provides what it reads and
+Ingest runs in k3s and pulls; the k3s host, its bring-up and how deploys reach it are in
+[`docs/gcp-infrastructure.md`](../docs/gcp-infrastructure.md). Terraform provides what it reads and
 writes: the Pub/Sub pull subscription (`experiment-go-ingest`) with its dead-letter topic,
 the BigQuery dataset, the quarantine bucket, and a dedicated service account
 (`experiment-go-ingest`) holding `roles/pubsub.subscriber` on the subscription.
@@ -193,7 +194,7 @@ make bq-readings                    # the deduplicated readings_current view
 
 `ingest-smoke` publishes a copy of `internal/consumption/xmlfmt/testdata/esmp-valid.xml`
 with its metering point ids rewritten to a run-specific value, then polls BigQuery for up
-to 60 seconds. It needs the ingest worker running (k3s phase); a failure here usually
+to 60 seconds. It needs the ingest worker running in k3s; a failure here usually
 means the worker is not running, or its identity lacks `roles/pubsub.subscriber` on the
 subscription or `roles/bigquery.dataEditor` on the dataset.
 
