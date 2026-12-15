@@ -51,6 +51,12 @@ gcp-config: ## Show the resolved GCP settings (run this first)
 	@echo "SQL_CONN      = $(SQL_CONN)"
 	@echo "GKE_CLUSTER   = $(GKE_CLUSTER) ($(GKE_NODES)x $(GKE_MACHINE) spot)"
 
+.PHONY: gcp-resources
+# Read-only: list commands only, nothing is created, changed or enabled.
+# Sections and details: deploy/scripts/gcp-resources.sh -h and docs/gcp-resources.md.
+gcp-resources: ## List what exists in the project (read-only): make gcp-resources [only="compute pubsub"]
+	@deploy/scripts/gcp-resources.sh -p "$(PROJECT_ID)" $(only)
+
 .PHONY: gcp-bootstrap
 gcp-bootstrap: ## Terraform: enable the APIs and create the Artifact Registry repo
 	$(TF) init -input=false

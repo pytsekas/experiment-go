@@ -120,7 +120,9 @@ generated database password, so treat it as a credential and never commit it.
 
 ## Resource inventory
 
-Names derive from the application name `experiment-go` and the project id.
+Names derive from the application name `experiment-go` and the project id. To check what
+actually exists right now, run `make gcp-resources`; [gcp-resources.md](gcp-resources.md)
+explains it and the console equivalents.
 
 | Resource | Name | Layer |
 | --- | --- | --- |

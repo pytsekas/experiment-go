@@ -84,7 +84,7 @@ make/                     gcp.mk, aws.mk, k8s.mk included by the Makefile
 loadtest/k6/              k6 scripts (smoke, load, stress) + a Job to run them in-cluster
 .github/workflows/        ci.yml (pull requests), publish.yml (main: CI, then images to GHCR), release.yml (v* tags)
 .claude/skills/           rest-endpoint: the house rules for changing the HTTP surface
-docs/                     application.md, gcp-infrastructure.md, plus design notes and plans
+docs/                     application.md, gcp-infrastructure.md, gcp-resources.md, plus design notes and plans
 ```
 
 Requests flow handler → `task.Service` → `task.Repository` → Postgres. The service owns
@@ -94,12 +94,14 @@ service (`internal/httpapi/tasks_test.go`) and the service with a stub repositor
 (`internal/task/service_test.go`), neither needing a database. Add a new resource by
 copying the `task` package and registering its handlers in `internal/httpapi/router.go`.
 
-Four documents go deeper than this README:
+These documents go deeper than this README:
 
 - [`docs/application.md`](docs/application.md) — how the two binaries work, with diagrams:
   request flow, startup, the ingest decision, data model, build and CI.
 - [`docs/gcp-infrastructure.md`](docs/gcp-infrastructure.md) — what runs in Google Cloud,
   with diagrams: the k3s VM, network, identities, Flux, the delivery pipeline, cost.
+- [`docs/gcp-resources.md`](docs/gcp-resources.md) — how to see what exists in the GCP
+  project, in the console and from the terminal (`make gcp-resources`).
 - `AGENTS.md` — the working brief for the repo (conventions, invariants, where each thing
   lives).
 - `.claude/skills/rest-endpoint/` — adding an endpoint or a whole resource: which layer
@@ -130,6 +132,7 @@ Run `make` for the full list. The ones you'll use most:
 | `make psql`                   | psql shell on the compose database                  |
 | `make smoke`                  | curl the health and task endpoints                  |
 | `make gcp-config` / `make aws-config` | Show resolved cloud settings                 |
+| `make gcp-resources PROJECT_ID=x` | List what exists in a GCP project (read-only)   |
 | `make k8s-deploy CLOUD=gcp\|aws`  | Render the overlay and apply it to the right cluster |
 
 ## Configuration
