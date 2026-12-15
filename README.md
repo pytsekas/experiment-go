@@ -78,12 +78,13 @@ internal/consumption/     ingest domain: readings, parser registry, service, Big
 internal/httpapi/         router, middleware, handlers, http.Server lifecycle
 migrations/               SQL files + embed.go (//go:embed *.sql)
 deploy/terraform/         Terraform: gcp/ and aws/ roots with the same contract (see deploy/terraform/README.md)
-deploy/k8s/               kustomize base + overlays/gke + overlays/eks
+deploy/k8s/               kustomize base + overlays/gke + overlays/eks + overlays/k3s
+deploy/flux/              Flux definitions for the k3s cluster (what it deploys, in which order)
 make/                     gcp.mk, aws.mk, k8s.mk included by the Makefile
 loadtest/k6/              k6 scripts (smoke, load, stress) + a Job to run them in-cluster
-.github/workflows/        ci.yml (every push and PR) and release.yml (v* tags)
+.github/workflows/        ci.yml (pull requests), publish.yml (main: CI, then images to GHCR), release.yml (v* tags)
 .claude/skills/           rest-endpoint: the house rules for changing the HTTP surface
-docs/                     design notes and plans kept alongside the code
+docs/                     application.md, gcp-infrastructure.md, plus design notes and plans
 ```
 
 Requests flow handler → `task.Service` → `task.Repository` → Postgres. The service owns
@@ -93,10 +94,17 @@ service (`internal/httpapi/tasks_test.go`) and the service with a stub repositor
 (`internal/task/service_test.go`), neither needing a database. Add a new resource by
 copying the `task` package and registering its handlers in `internal/httpapi/router.go`.
 
-Two documents go deeper than this README: `AGENTS.md` is the working brief for the repo
-(conventions, invariants, where each thing lives), and `.claude/skills/rest-endpoint/`
-walks through adding an endpoint or a whole resource — which layer owns what, how errors
-map to status codes, and which tests and doc tables have to move with the change.
+Four documents go deeper than this README:
+
+- [`docs/application.md`](docs/application.md) — how the two binaries work, with diagrams:
+  request flow, startup, the ingest decision, data model, build and CI.
+- [`docs/gcp-infrastructure.md`](docs/gcp-infrastructure.md) — what runs in Google Cloud,
+  with diagrams: the k3s VM, network, identities, Flux, the delivery pipeline, cost.
+- `AGENTS.md` — the working brief for the repo (conventions, invariants, where each thing
+  lives).
+- `.claude/skills/rest-endpoint/` — adding an endpoint or a whole resource: which layer
+  owns what, how errors map to status codes, and which tests and doc tables have to move
+  with the change.
 
 ## Make targets
 
@@ -359,7 +367,7 @@ make run-deploy && make run-smoke  # Cloud Run + k6 smoke         (AWS: make aws
 make gke-create                    # cheap zonal cluster, spot    (AWS: make aws-eks-create)
 make k8s-deploy                    # kustomize overlay + Job      (AWS: make k8s-deploy CLOUD=aws)
 make loadtest-stress BASE_URL=$(make -s k8s-url)   # watch the HPA react
-make teardown-all                  # stop paying for all of it    (AWS: make aws-teardown-all)
+make teardown-all                  # Run, GKE, SQL and the k3s VM (AWS: make aws-teardown-all)
 ```
 
 k3s on one Compute Engine VM, reached over IAP (`make/gcp.mk`, section `k3s`):
@@ -386,7 +394,8 @@ k3s on one Compute Engine VM, reached over IAP (`make/gcp.mk`, section `k3s`):
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request. It
+`.github/workflows/ci.yml` runs on every pull request, and `publish.yml` calls it on every
+push to `main` that changes more than `deploy/`, `docs/` or Markdown files. It
 checks tidiness, formatting, `go vet`, that `cmd/api` links no cloud libraries, golangci-lint and race-enabled tests, then builds
 the Docker image with layer caching and asserts the binary exits non-zero when required
 configuration is missing. `make check` runs the same lint-and-test half locally.
