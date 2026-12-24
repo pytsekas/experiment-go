@@ -56,7 +56,6 @@ do not apply here.
 - Docs move with the change: the endpoint and error tables in `docs/api.md`, the README
   tables (configuration, make targets), `docs/application.md`, `docs/infrastructure.md` and
   `docs/gcp-infrastructure.md`.
-- Leave `_to_delete/` alone: it is an old scaffold.
 - Never print or commit `.env`, and never commit `terraform.tfstate*`, `*.auto.tfvars` or
   `terraform.tfvars` under `deploy/terraform/{gcp,aws}/`: they hold credentials.
 

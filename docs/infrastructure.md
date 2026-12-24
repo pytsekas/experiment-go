@@ -43,12 +43,7 @@ loadtest/k6/        smoke.js, load.js, stress.js and a Job to run them in-cluste
 On 2026-12-24 only the GCP base layer (enabled APIs, Artifact Registry) is applied. The
 k3s and ingest layers were torn down after 2026-12-15, so
 [gcp-infrastructure.md](gcp-infrastructure.md) describes a setup that is not running at
-the moment. Cloud SQL, GKE and the Terraform-managed Cloud Run are off, and AWS has never
-been applied.
-
-A Cloud Run service `experiment-go` (created 2026-08-30, scaled to zero) exists outside
-Terraform's state, so `make run-deploy` fails with "already exists" until it is deleted or
-imported.
+the moment. Cloud SQL, Cloud Run and GKE are off, and AWS has never been applied.
 
 `make gcp-resources PROJECT_ID=mikroteenus` is read-only and free, and shows what really
 exists. `make gcp-config` and `make aws-config` show the resolved settings; `make tf-plan`

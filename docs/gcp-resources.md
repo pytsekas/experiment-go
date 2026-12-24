@@ -255,13 +255,8 @@ listed. The project also held resources that are not in this repository's Terraf
 
 | Resource | What it is | Cost |
 | --- | --- | --- |
-| Cloud Run service `experiment-go`, `europe-north1` | Created on 2026-08-30 outside Terraform. It is scaled to zero and points at a Cloud SQL instance that no longer exists | None while idle |
+| Cloud Run service `experiment-go`, `europe-north1` | Created on 2026-08-30 outside Terraform, scaled to zero, pointing at a Cloud SQL instance that no longer exists. Deleted on 2026-12-24 | None while idle |
 | One bucket, one Artifact Registry repository (about 620 MB), two service accounts | Other work in the same project | A few cents a month for the stored images |
 | Compute Engine default service account | Created by Google | None |
-
-The leftover Cloud Run service matters for one thing: `make run-deploy` creates a service
-with the same name, so it is expected to fail with "already exists" until the old one is
-deleted or imported into Terraform
-(see [deploy/terraform/gcp/README.md](../deploy/terraform/gcp/README.md)).
 
 This snapshot goes stale. Run `make gcp-resources` for the current state.
