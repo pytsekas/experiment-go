@@ -124,7 +124,6 @@ them wrong means a red build rather than a review comment:
 - **Logging**: `slog` with typed attrs only. The middleware already logs one line per
   request, so handlers log *only* unexpected errors — which `h.fail` already does. Never
   log request bodies, DSNs or credentials.
-- **Never edit `src/generated`-style outputs or anything in `_to_delete/`.**
 
 ## Verify before claiming it works
 

@@ -57,7 +57,7 @@ deploy/flux/              what Flux deploys to the k3s cluster, and in which ord
 make/                     gcp.mk, aws.mk, k8s.mk, included by the Makefile
 loadtest/k6/              smoke, load and stress scripts + a Job to run them in-cluster
 .github/workflows/        ci.yml, publish.yml, release.yml
-docs/                     the documents above, plus design specs and plans
+docs/                     the documents above, plus design specs
 ```
 
 Requests flow handler → `task.Service` (business rules) → `task.Repository` (SQL) →
