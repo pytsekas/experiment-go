@@ -19,7 +19,7 @@ do not apply here.
 | `docs/api.md` | The HTTP surface: every endpoint, bodies, status codes, error messages, the response envelope |
 | `docs/application.md` | Changing behaviour: package layout, request flow, startup, the ingest decision, the reading model, CI |
 | `docs/infrastructure.md` | Any cloud, Terraform, k8s or Flux work: what is deployed now, the rules for changing it, the commands, and which deeper document (`docs/gcp-infrastructure.md`, `deploy/README.md`, the Terraform READMEs) covers what |
-| `.claude/skills/rest-endpoint/` | Adding or changing an endpoint or a whole resource |
+| `.claude/skills/rest-endpoint/` | Adding or changing an endpoint or a whole resource. `.agents/skills/rest-endpoint/` is an identical copy: edit both together |
 
 ## Facts the code does not state
 
