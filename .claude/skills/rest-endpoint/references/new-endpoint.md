@@ -235,9 +235,8 @@ If the service method gained a domain rule, it needs its own test in
 
 ## 8. Docs
 
-`README.md` and `AGENTS.md` both carry a table of every endpoint. Add the row to both;
-`AGENTS.md` is what the next agent reads to orient itself, so a missing row there costs
-more than it looks.
+`docs/api.md` carries the table of every endpoint and the table of error responses. Add
+the row there, and a new status code or error message to the error table.
 
 ## 9. Verify
 

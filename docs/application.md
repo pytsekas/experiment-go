@@ -1,7 +1,8 @@
 # Application
 
 How experiment-go works: its two binaries, the code behind them, and how a commit becomes
-an image. Where it runs is a separate document,
+an image. The endpoint reference is [api.md](api.md), where it runs is
+[infrastructure.md](infrastructure.md) and, for the k3s setup in depth,
 [gcp-infrastructure.md](gcp-infrastructure.md). Command reference and the full
 configuration table are in the [README](../README.md).
 
@@ -130,21 +131,8 @@ routes unregistered.
 
 ## The API
 
-### Endpoints
-
-| Method | Path | Result |
-| --- | --- | --- |
-| GET | `/healthz` | 200 `{"status":"ok","version":"..."}`. Never touches the database |
-| GET | `/readyz` | 200 `{"status":"ready"}`, or 503 naming `postgres` when a 2-second ping fails |
-| GET | `/api/v1/tasks?limit=20&offset=0` | 200, newest first. `limit` 1..100, `offset` 0 or more |
-| POST | `/api/v1/tasks` | 201 with a `Location` header. Body `{"title": "..."}`, 1..200 characters |
-| GET | `/api/v1/tasks/:id` | 200 or 404 |
-| PUT | `/api/v1/tasks/:id` | 200 or 404. Body `{"title": "...", "done": true}` |
-| DELETE | `/api/v1/tasks/:id` | 204 or 404 |
-| GET | `/api/v1/burn?ms=N` | Spends CPU for N ms, capped at 2 s. Registered only when `ENABLE_BURN_ENDPOINT=true` |
-
-Successful task responses are wrapped as `{"data": ...}` and every error as
-`{"error": "..."}`. The probes and `/api/v1/burn` return a bare object instead.
+Two health probes and a `tasks` resource under `/api/v1`. Every endpoint, the response
+envelope and the error table are in [api.md](api.md).
 
 ### How a request is handled
 
@@ -191,15 +179,10 @@ sequenceDiagram
 
 ### Errors
 
-| Cause | Status |
-| --- | --- |
-| Body or query parameters fail validation | 400 |
-| `:id` is not a positive integer | 400 |
-| Title is blank after trimming (`task.ErrInvalidTitle`) | 400 |
-| Task does not exist (`task.ErrNotFound`) | 404 |
-| Unknown route | 404 |
-| Known route, wrong method | 405 |
-| Any other error, or a panic | 500, logged with the request ID; the client sees only `internal server error` |
+Handlers map the service's sentinel errors to status codes: `task.ErrInvalidTitle` to 400
+and `task.ErrNotFound` to 404. Any other error, or a panic, becomes a 500 that is logged
+with the request ID, and the client sees only `internal server error`. The full table is
+in [api.md](api.md#errors).
 
 The title rule is enforced three times, each a backstop for the one before: the Gin binding
 tag (length), the service (blank after trim), and a `CHECK` constraint in the table.
