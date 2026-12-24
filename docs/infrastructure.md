@@ -6,6 +6,14 @@ identical variable and output contract, so the setup can be reused for any conta
 database app. `make` targets wrap every step. **They create billable resources, and the
 teardown ones destroy data.**
 
+## Prerequisites
+
+`gcloud` (logged in, with `gcloud auth application-default login` for Terraform),
+Terraform 1.5 or newer and `kubectl`. The k3s route also needs the `flux` CLI and a GitHub
+personal access token for the one-time bootstrap; the load tests need `k6`. Install
+commands are in [deploy/README.md](../deploy/README.md) Phase 0, and what the token must
+be allowed to do is in [gcp-infrastructure.md](gcp-infrastructure.md#bring-up-from-nothing).
+
 ## Where to read what
 
 | Document | Covers |
