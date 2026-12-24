@@ -2,7 +2,9 @@
 
 What experiment-go runs on in Google Cloud: one self-managed k3s node on a Compute Engine
 VM, the managed services the ingest worker uses, and the GitOps pipeline that deploys to
-it. How the application itself works is in [application.md](application.md). Step-by-step
+it. The other places it can run, and the commands shared by all of them, are in
+[infrastructure.md](infrastructure.md). How the application itself works is in
+[application.md](application.md). Step-by-step
 commands for every phase, including the Cloud Run and GKE alternatives, are in
 [deploy/README.md](../deploy/README.md).
 

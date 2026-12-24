@@ -599,7 +599,7 @@ store failure mapped to 500 — the same four shapes as `TestTaskEndpoints`.
 
 ## 9. Docs and verification
 
-Add the new routes to the endpoint tables in both `README.md` and `AGENTS.md`. If the
+Add the new routes to the endpoint table in `docs/api.md`. If the
 resource introduced configuration, `README.md`, `.env.example`,
 `deploy/k8s/base/configmap.yaml` and the Terraform `app_env` maps need it too.
 

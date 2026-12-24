@@ -14,11 +14,11 @@ tests), and a `v*` tag becomes cross-compiled binaries and a multi-arch image on
 
 | Document | Covers |
 | --- | --- |
+| [`docs/api.md`](docs/api.md) | The HTTP API: endpoints, request and response formats, errors |
 | [`docs/application.md`](docs/application.md) | How the two binaries work, with diagrams: packages, request flow, startup, the ingest decision, data model, build and CI |
+| [`docs/infrastructure.md`](docs/infrastructure.md) | Where it runs (compose, k3s, Cloud Run, GKE, AWS), the cloud commands, load tests, and the index of the deeper infrastructure documents |
 | [`docs/gcp-infrastructure.md`](docs/gcp-infrastructure.md) | The k3s deployment on Google Cloud: VM, network, identities, Flux, delivery pipeline, operations, cost |
-| [`docs/gcp-resources.md`](docs/gcp-resources.md) | Seeing what exists in the GCP project, in the console and with `make gcp-resources` |
 | [`deploy/README.md`](deploy/README.md) | The cloud walkthrough phase by phase, with costs, teardown and gotchas |
-| [`deploy/terraform/README.md`](deploy/terraform/README.md) | The Terraform contract shared by the GCP and AWS roots |
 | [`AGENTS.md`](AGENTS.md) | Conventions and invariants for working in the repo |
 | `.claude/skills/rest-endpoint/` | Adding an endpoint or a resource: which layer owns what, and which tests and tables move with it |
 
@@ -35,44 +35,14 @@ make logs   # follow API logs
 make down   # stop the stack
 ```
 
-The API is on <http://localhost:8080>. To iterate without rebuilding the image, run it on
-the host against the compose database:
+The API is on <http://localhost:8080>: two health probes and a `tasks` resource under
+`/api/v1`, documented in [`docs/api.md`](docs/api.md). To iterate without rebuilding the
+image, run it on the host against the compose database:
 
 ```bash
 make up-db   # only Postgres, published on localhost:5432
 make run     # the API on the host with text logs and debug level
 ```
-
-## Endpoints
-
-| Method | Path                 | Description                                   |
-| ------ | -------------------- | --------------------------------------------- |
-| GET    | `/healthz`           | Liveness — never touches the database         |
-| GET    | `/readyz`            | Readiness — pings Postgres, 503 when it's out |
-| GET    | `/api/v1/tasks`      | List tasks, newest first (`?limit=20&offset=0`, max 100) |
-| POST   | `/api/v1/tasks`      | Create a task — 201                           |
-| GET    | `/api/v1/tasks/:id`  | Fetch one task                                |
-| PUT    | `/api/v1/tasks/:id`  | Replace a task (`title` and `done`)           |
-| DELETE | `/api/v1/tasks/:id`  | Delete a task — 204                           |
-| GET    | `/api/v1/burn?ms=N`  | Burns CPU for N ms — only when `ENABLE_BURN_ENDPOINT=true` |
-
-```bash
-curl -s localhost:8080/api/v1/tasks \
-  -H 'Content-Type: application/json' \
-  -d '{"title":"ship the microservice"}'
-```
-
-```json
-{"data":{"id":1,"title":"ship the microservice","done":false,
-         "created_at":"2026-09-19T08:12:03Z","updated_at":"2026-09-19T08:12:03Z"}}
-```
-
-Successful `/api/v1` responses are wrapped in `{"data": ...}` and errors in
-`{"error": "..."}`: a blank or over-long title is a 400, an unparsable id a 400, an
-unknown id a 404. The probes are outside the envelope: `/healthz` returns
-`{"status":"ok","version":"..."}` and `/readyz` returns `{"status":"ready"}` or a 503
-naming the dependency that is down. Every response carries an `X-Request-ID` header
-(echoed from the request when present), which also appears in that request's log line.
 
 ## Layout
 
@@ -99,7 +69,8 @@ no database. A new resource copies the `task` package and registers its handlers
 ## Make targets
 
 `make` prints every target with a description. The local ones beyond the quick start
-(migration and cloud targets are in their sections below):
+(migration targets are below, cloud targets in
+[`docs/infrastructure.md`](docs/infrastructure.md)):
 
 | Target                        | What it does                                        |
 | ----------------------------- | --------------------------------------------------- |
@@ -262,43 +233,6 @@ make bq-readings                    # query the deduplicated readings_current vi
 The API and ingest are separate binaries, and the API links no Google Cloud or gRPC
 libraries: `make check-api-deps` (part of `make check` and CI) fails if `cmd/api` ever
 does.
-
-## Google Cloud, AWS, Kubernetes and load tests
-
-Infrastructure is Terraform in `deploy/terraform/`, one root per cloud with an identical
-variable and output contract, so the setup can be reused for any container + database app.
-[`deploy/README.md`](deploy/README.md) walks through it with costs, teardown and the
-gotchas that actually bite. These targets create billable resources. The short version:
-
-```bash
-make gcp-bootstrap                 # APIs + image repo            (AWS: make aws-bootstrap)
-make sql-create                    # cheapest Cloud SQL Postgres  (AWS: make aws-sql-create)
-make image-push                    # linux/amd64 image            (AWS: make aws-image-push)
-make run-deploy && make run-smoke  # Cloud Run + k6 smoke         (AWS: make aws-ecs-deploy aws-ecs-smoke)
-make gke-create                    # cheap zonal cluster, spot    (AWS: make aws-eks-create)
-make k8s-deploy                    # kustomize overlay + Job      (AWS: make k8s-deploy CLOUD=aws)
-make loadtest-stress BASE_URL=$(make -s k8s-url)   # watch the HPA react
-make teardown-all                  # Run, GKE, SQL and the k3s VM (AWS: make aws-teardown-all)
-```
-
-k3s on one Compute Engine VM, reached over IAP and deployed by Flux:
-
-```bash
-make k3s-create           # VM, VPC, static IP, plus the data disk and DB credential
-make k3s-kubeconfig       # kubeconfig into ~/.kube/k3s-experiment-go.yaml (mode 600)
-make k3s-tunnel           # IAP tunnel to the k3s API on localhost:16443 (keep it running)
-make k3s-flux-bootstrap   # Flux from this repo; needs the tunnel and a GitHub token exported
-make k3s-smoke            # make smoke against the static IP (make k3s-ip prints it)
-make k3s-replace          # recreate the VM in place
-make k3s-destroy          # delete the VM and network; the data disk and DB credential stay
-make k3s-data-destroy     # delete the data disk and DB credential (asks for DELETE; k3s-destroy first)
-make k3s-teardown         # delete everything this deploy created, ingest included (one DELETE prompt)
-```
-
-Bring-up order, rebuild and teardown levels are in
-[`docs/gcp-infrastructure.md`](docs/gcp-infrastructure.md#operating-it).
-`make gcp-config` / `make aws-config` show the resolved settings, and
-`make gcp-resources PROJECT_ID=x` lists what exists in a project (read-only).
 
 ## CI
 

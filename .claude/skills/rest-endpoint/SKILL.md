@@ -75,8 +75,8 @@ Work in this order; each step compiles on top of the last.
 6. **Route** in `internal/httpapi/router.go`, inside the `v1` group with the others.
 7. **Tests** — add rows to the existing table test. Cover the happy path, each sentinel
    error, a malformed input rejected before the service, and a store failure mapped to 500.
-8. **Docs** — the endpoint tables in `README.md` and `AGENTS.md` are expected to list
-   every route. A new route that is missing from them is an incomplete change.
+8. **Docs** — the endpoint table in `docs/api.md` is expected to list every route. A new
+   route that is missing from it is an incomplete change.
 
 ## Case B — new resource
 
@@ -99,7 +99,7 @@ Same ordering principle, one layer wider. Full templates are in
    the routes in the `v1` group.
 7. `cmd/api/main.go` — construct the service in `serve` and pass it into `httpapi.Deps`.
 8. Tests for both the service (`stubRepo`) and the handlers (`stubService`).
-9. `README.md` and `AGENTS.md` endpoint tables.
+9. The endpoint table in `docs/api.md`.
 
 ## Conventions that are easy to miss
 
