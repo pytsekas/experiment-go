@@ -22,27 +22,72 @@ tests), and a `v*` tag becomes cross-compiled binaries and a multi-arch image on
 | [`AGENTS.md`](AGENTS.md) | Conventions and invariants for working in the repo |
 | `.claude/skills/rest-endpoint/` | Adding an endpoint or a resource: which layer owns what, and which tests and tables move with it |
 
-## Quick start
+## Running the app
 
-Docker and `make` are enough. Go 1.25+ on the host is needed only for `make run`,
-`make build` and `make test`.
+### With Docker Compose
+
+Needs Docker with the compose plugin, and `make`. Ports 8080 and 5432 must be free on the
+host. Postgres and the API start together, and the API migrates the database on boot.
 
 ```bash
-make init   # create .env from .env.example, download modules
-make up     # build the image, start Postgres and the API (which migrates itself)
-make smoke  # sanity-check the running endpoints
-make logs   # follow API logs
-make down   # stop the stack
+git clone https://github.com/pytsekas/experiment-go.git && cd experiment-go
+make up      # build the image, start Postgres and the API
+make smoke   # check it: both probes, create a task, list the tasks
 ```
 
 The API is on <http://localhost:8080>: two health probes and a `tasks` resource under
-`/api/v1`, documented in [`docs/api.md`](docs/api.md). To iterate without rebuilding the
-image, run it on the host against the compose database:
+`/api/v1`, documented in [`docs/api.md`](docs/api.md). If `make smoke` reports a refused
+connection, the API is still starting; run it again a second later.
 
 ```bash
-make up-db   # only Postgres, published on localhost:5432
-make run     # the API on the host with text logs and debug level
+make logs        # follow the API logs
+make ps          # container status
+make psql        # psql shell on the database
+make restart     # rebuild and restart only the API after a code change
+make down        # stop; the database volume is kept
+make down-hard   # stop and delete the database volume
 ```
+
+It runs without a `.env` file. To change the ports (`HTTP_PORT`, `POSTGRES_PORT`), the log
+format or the database login, copy `.env.example` to `.env` and edit it; `make` loads it
+on every run ([Configuration](#configuration)).
+
+### On the host with Go
+
+Needs Go 1.25+ as well. Only Postgres runs in Docker, so a code change needs no image
+rebuild.
+
+```bash
+make init    # create .env if it is missing, download the Go modules
+make up-db   # only Postgres, published on localhost:5432
+make run     # the API on the host: migrates, text logs, debug level; Ctrl-C stops it
+```
+
+`make run` and the compose `api` container both listen on port 8080, so run `make down`
+first if `make up` is still up.
+
+### Other ways
+
+- **The built image on its own**, against a Postgres you provide: [Docker](#docker).
+- **The ingest worker** needs a Pub/Sub subscription, a BigQuery dataset and a bucket, so
+  it has no local setup and runs in the cluster: [Ingest](#ingest).
+- **In the cloud.** k3s on one Compute Engine VM, with Flux deploying Postgres, the
+  migration Job, the API and the ingest worker from this repo. These targets create
+  billable resources and each takes `PROJECT_ID=<your project>`:
+
+  ```bash
+  make gcp-bootstrap        # once: enable the APIs, create the image repository
+  make ingest-deploy        # Pub/Sub subscription, BigQuery dataset, quarantine bucket
+  make k3s-create           # the VM, its network and the data disk; first boot takes about a minute
+  make k3s-kubeconfig       # fetch the kubeconfig
+  make k3s-tunnel           # tunnel to the cluster API; keep it open in a second terminal
+  export GITHUB_TOKEN=...   # a GitHub personal access token, in your own terminal only
+  make k3s-flux-bootstrap   # install Flux, which then deploys everything
+  make k3s-smoke            # once Flux has rolled it out: the smoke check on the VM's public IP
+  ```
+
+  Prerequisites, what is deployed right now, teardown, and the Cloud Run, GKE and AWS
+  alternatives are in [`docs/infrastructure.md`](docs/infrastructure.md).
 
 ## Layout
 
@@ -68,14 +113,12 @@ no database. A new resource copies the `task` package and registers its handlers
 
 ## Make targets
 
-`make` prints every target with a description. The local ones beyond the quick start
-(migration targets are below, cloud targets in
-[`docs/infrastructure.md`](docs/infrastructure.md)):
+`make` prints every target with a description. The ones for building and checking the
+code (running it is [above](#running-the-app), migration targets are below, cloud targets
+in [`docs/infrastructure.md`](docs/infrastructure.md)):
 
 | Target                        | What it does                                        |
 | ----------------------------- | --------------------------------------------------- |
-| `make restart`                | Rebuild and restart only the API container          |
-| `make ps` / `make psql`       | Stack status / psql shell on the compose database   |
 | `make build`                  | Static binaries into `bin/api` and `bin/ingest`     |
 | `make test` / `make test-race`| Tests, without or with the race detector            |
 | `make cover`                  | Coverage report (`coverage.html`)                   |

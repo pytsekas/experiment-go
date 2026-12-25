@@ -424,16 +424,9 @@ make cover       # coverage.html
 
 ## Local development
 
-Docker and `make` are enough; Go on the host is needed only for `make run`, `make build`
-and `make test`.
-
-```bash
-make init    # create .env from .env.example, download modules
-make up      # build the image, start Postgres and the API (the API migrates itself)
-make smoke   # curl the probes, create and list a task
-make run     # run the API on the host against the compose database, text logs
-make down    # stop the stack
-```
+Docker and `make` are enough for `make up`; Go on the host is needed for `make init`,
+`make run`, `make build` and `make test`. The steps for both ways, with Docker Compose and
+on the host with Go, are in the [README](../README.md#running-the-app).
 
 The ingest worker needs a real Pub/Sub subscription, BigQuery dataset and bucket, so it has
 no compose setup. Its logic is covered by the unit tests; end to end it is checked against
